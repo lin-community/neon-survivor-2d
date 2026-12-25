@@ -1,0 +1,341 @@
+//! Sans-IO GameEngine unifying all 13 pure-Lin packages.
+//! Fixed 60 Hz step, deterministic replay recording/playback, audio mixing & RGBA8888 rendering.
+
+import core.math
+import ecs
+import gui
+import input
+import physics2d
+import replay
+import vecmath
+
+pub struct GameEngine {
+	pub state: ^GameState
+	pub inputMap: ^input.InputMap
+	pub inputState: ^input.InputState
+	pub synth: SynthBank
+	pub renderer: Renderer2d
+	pub lastAudio: List[F32]
+}
+
+fun BuildDefaultInputMap() -> ^input.InputMap {
+	let im = input.InputMap.New()
+	_ = im.BindKey("left", input.KEY_A)
+	_ = im.BindKey("left", input.KEY_LEFT)
+	_ = im.BindKey("right", input.KEY_D)
+	_ = im.BindKey("right", input.KEY_RIGHT)
+	_ = im.BindKey("up", input.KEY_W)
+	_ = im.BindKey("up", input.KEY_UP)
+	_ = im.BindKey("down", input.KEY_S)
+	_ = im.BindKey("down", input.KEY_DOWN)
+	_ = im.BindKey("nova", input.KEY_SPACE)
+	_ = im.BindKey("pause", input.KEY_P)
+	_ = im.BindKey("mute", input.KEY_M)
+	_ = im.BindKey("flow", input.KEY_F)
+	im
+}
+
+def GameEngine {
+	/// Creates a fresh deterministic engine from embedded map JSON and font subset TTF.
+	pub fun New(seed: U64, mapJson: String, ttfBytes: Slice[U8], stressMode: Bool) -> ^GameEngine ! String {
+		let world = ecs.World.New()
+		let posStore = ecs.Storage[Pos].WithCapacity(2048)
+		let velStore = ecs.Storage[Vel].WithCapacity(2048)
+		let hpStore = ecs.Storage[Hp].WithCapacity(1024)
+		let enemyStore = ecs.Storage[EnemyTag].WithCapacity(1024)
+		let projStore = ecs.Storage[ProjTag].WithCapacity(512)
+		let gemStore = ecs.Storage[GemTag].WithCapacity(512)
+		let cmdBuf = ecs.CommandBuffer.New()
+
+		let physOpts = physics2d.PhysicsOptions{
+			gravity: vecmath.Vec2.Zero()
+			fixedDtMs: FIXED_DT_MS
+			maxSubSteps: 2
+			solverIterations: 4
+			cellSize: 64.0
+			linearDamping: 0.4
+			allowSleeping: true
+			sleepSpeedThreshold: 0.05
+			sleepTimeThresholdMs: 500.0
+		}
+		let phys = match physics2d.World2d.New(physOpts) {
+			.Ok(p) => p
+			.Err(e) => return .Err("physics2d init failed: " + e.ToString())
+		}
+
+		let mapInit = try BuildMapAndFlow(mapJson, phys)
+		let pEnt = match world.Spawn() {
+			.Ok(e) => e
+			.Err(e) => return .Err("spawn player failed: " + e.ToString())
+		}
+		_ = posStore.Insert(pEnt, Pos{ x: mapInit.playerSpawn.x; y: mapInit.playerSpawn.y })
+		_ = velStore.Insert(pEnt, Vel{ vx: 0.0; vy: 0.0 })
+
+		let st = box GameState{
+			world: world
+			posStore: posStore
+			velStore: velStore
+			hpStore: hpStore
+			enemyStore: enemyStore
+			projStore: projStore
+			gemStore: gemStore
+			cmdBuf: cmdBuf
+			phys: phys
+			map: mapInit.map
+			grid: mapInit.grid
+			flow: mapInit.flow
+			pathWs: mapInit.ws
+			spawnPoints: mapInit.enemySpawns
+			rng: SplitMix64.New(seed)
+			settings: SimSettings{ stressMode: stressMode }
+			frameIndex: 0
+			playerEntity: pEnt
+			playerX: mapInit.playerSpawn.x
+			playerY: mapInit.playerSpawn.y
+			playerVx: 0.0
+			playerVy: 0.0
+			playerAimX: 1.0
+			playerAimY: 0.0
+			playerHp: PLAYER_MAX_HP
+			playerHpMax: PLAYER_MAX_HP
+			playerXp: 0
+			playerXpNext: 20
+			playerLevel: 1
+			playerScore: 0
+			playerKills: 0
+			playerFlash: 0.0
+			playerFireCd: 0
+			playerNovaCd: 0
+			novaRingProgress: 0.0
+			wave: 1
+			waveBannerTimer: 1.5
+			lastPlayerTx: ClampTileCoord((mapInit.playerSpawn.x / 32.0) as I32, MAP_TILES_W as I32)
+			lastPlayerTy: ClampTileCoord((mapInit.playerSpawn.y / 32.0) as I32, MAP_TILES_H as I32)
+			flowRebuilds: 1
+			raycastHits: 0
+			nextPhysId: 1
+			wallBodyCount: mapInit.wallBodies
+			physIdByEntity: Map[I64, I64].New()
+			entityByPhysId: Map[I64, ecs.Entity].New()
+			particles: InitParticles(MAX_PARTICLES)
+			particleCursor: 0
+			activeParticles: 0
+			floats: InitFloatingTexts(MAX_FLOATING_TEXTS)
+			floatCursor: 0
+			pendingAudio: List[AudioCue].WithCapacity(32)
+			camX: mapInit.playerSpawn.x - VIEW_W as F64 * 0.5
+			camY: mapInit.playerSpawn.y - VIEW_H as F64 * 0.5
+			deadEnemies: List[ecs.Entity].WithCapacity(64)
+			deadProjs: List[ecs.Entity].WithCapacity(64)
+			deadGems: List[ecs.Entity].WithCapacity(64)
+			sleepingCount: 0
+			stressSpawnedPeak: 0
+			cellHead: InitCellHead(MAP_TILES_W * MAP_TILES_H)
+			enemyNext: InitEnemyNext(MAX_ENEMIES)
+			enemySlotEnt: InitEnemySlotEnt(MAX_ENEMIES)
+		}
+
+		let im = BuildDefaultInputMap()
+		let ist = input.InputState.New(im)
+		let synth = try NewSynthBank()
+		let ren = try NewRenderer2d(st, ttfBytes)
+		.Ok(box GameEngine{
+			state: st
+			inputMap: im
+			inputState: ist
+			synth: synth
+			renderer: ren
+			lastAudio: List[F32].WithCapacity(AUDIO_FRAMES_PER_TICK * AUDIO_CHANNELS)
+		})
+	}
+
+	/// Feeds one input event into the action state machine.
+	pub fun FeedInput(var self, ev: input.InputEvent) {
+		self.inputState.Feed(ev)
+	}
+
+	/// Advances simulation by one fixed `1/60s` tick and mixes `735` stereo PCM frames.
+	pub fun Step(var self) {
+		var st = self.state
+		if self.inputState.Pressed("pause") {
+			st.settings.paused = !st.settings.paused
+		}
+		if self.inputState.Pressed("mute") {
+			st.settings.muted = !st.settings.muted
+		}
+		if self.inputState.Pressed("flow") {
+			st.settings.showFlow = !st.settings.showFlow
+		}
+
+		if st.settings.paused {
+			self.inputState.EndFrame()
+			self.lastAudio = StepAudioFrame(var self.synth, var st)
+			return
+		}
+
+		let dt = FIXED_DT_SEC
+
+		// Player movement
+		var mx = 0.0
+		var my = 0.0
+		if self.inputState.Down("left") {
+			mx = mx - 1.0
+		}
+		if self.inputState.Down("right") {
+			mx = mx + 1.0
+		}
+		if self.inputState.Down("up") {
+			my = my - 1.0
+		}
+		if self.inputState.Down("down") {
+			my = my + 1.0
+		}
+		if mx != 0.0 || my != 0.0 {
+			let inv = 1.0 / math.Sqrt(mx * mx + my * my)
+			st.playerVx = mx * inv * PLAYER_SPEED
+			st.playerVy = my * inv * PLAYER_SPEED
+			st.playerAimX = mx * inv
+			st.playerAimY = my * inv
+		} else {
+			st.playerVx = st.playerVx * 0.72
+			st.playerVy = st.playerVy * 0.72
+		}
+
+		let nextPlayer = ClampToWalkable(
+			st,
+			st.playerX + st.playerVx * dt,
+			st.playerY + st.playerVy * dt,
+			PLAYER_RADIUS
+		)
+		st.playerX = nextPlayer.x
+		st.playerY = nextPlayer.y
+		_ = st.posStore.Insert(st.playerEntity, Pos{ x: st.playerX; y: st.playerY })
+
+		// Camera tracks player smoothly clamped to arena bounds
+		let targetCamX = ClampF64(st.playerX - VIEW_W as F64 * 0.5, 0.0, WORLD_W - VIEW_W as F64)
+		let targetCamY = ClampF64(st.playerY - VIEW_H as F64 * 0.5, 0.0, WORLD_H - VIEW_H as F64)
+		st.camX = st.camX + (targetCamX - st.camX) * 0.16
+		st.camY = st.camY + (targetCamY - st.camY) * 0.16
+
+		// Abilities & timers
+		if st.playerFlash > 0.0 {
+			st.playerFlash = ClampF64(st.playerFlash - dt * 2.5, 0.0, 1.0)
+		}
+		if st.waveBannerTimer > 0.0 {
+			st.waveBannerTimer = ClampF64(st.waveBannerTimer - dt, 0.0, 2.0)
+		}
+		if st.playerNovaCd > 0 {
+			st.playerNovaCd -= 1
+		}
+		if st.novaRingProgress > 0.0 {
+			st.novaRingProgress = st.novaRingProgress + dt * 2.6
+			if st.novaRingProgress >= 1.0 {
+				st.novaRingProgress = 0.0
+			}
+		}
+		if self.inputState.Pressed("nova") {
+			TriggerPulseNova(var st)
+		}
+
+		// Auto-fire neon bolts along aim direction
+		if st.playerFireCd > 0 {
+			st.playerFireCd -= 1
+		} else {
+			st.playerFireCd = PLAYER_FIRE_COOLDOWN
+			_ = SpawnProjectile(
+				var st,
+				st.playerX + st.playerAimX * 14.0,
+				st.playerY + st.playerAimY * 14.0,
+				st.playerAimX,
+				st.playerAimY,
+				0
+			)
+			st.pendingAudio.Push(AudioCue{ kind: 0 as I32; x: st.playerX; y: st.playerY })
+		}
+
+		// Rebuild FlowField every 15 frames or tile transition
+		MaybeRebuildFlow(var st)
+
+		// Spawn waves, update AI, projectiles, physics2d, gems, particles
+		UpdateSpawner(var st)
+		UpdateEnemies(var st, dt)
+		UpdateProjectiles(var st, dt)
+		_ = st.phys.Step(FIXED_DT_MS)
+		UpdateGems(var st, dt)
+		UpdateParticles(var st, dt)
+		UpdateFloatingTexts(var st, dt)
+
+		let peakNow = ActiveEntityCount(st)
+		if peakNow > st.stressSpawnedPeak {
+			st.stressSpawnedPeak = peakNow
+		}
+
+		self.lastAudio = StepAudioFrame(var self.synth, var st)
+		self.inputState.EndFrame()
+		st.frameIndex += 1
+	}
+
+	/// Renders the current state into `self.renderer.canvas` (`960x540` `RGBA8888`).
+	pub fun Render(var self, guiInput: gui.GuiInput) {
+		let tel = SnapshotTelemetry(self.state, HashState64(self.state))
+		RenderFrame(var self.renderer, self.state, tel, guiInput)
+	}
+
+	/// Returns the deterministic 64-bit FNV-1a simulation state hash.
+	pub fun StateHash(self) -> U64 {
+		HashState64(self.state)
+	}
+
+	/// Returns a read-only telemetry snapshot for HUD/CLI metrics.
+	pub fun Telemetry(self) -> FrameTelemetry {
+		SnapshotTelemetry(self.state, HashState64(self.state))
+	}
+
+	/// Returns current RGBA8888 pixel buffer copy (`960 * 540` `U32`s).
+	pub fun Pixels(self) -> List[U32] {
+		self.renderer.canvas.Pixels()
+	}
+
+	/// Returns active entity count (player + enemies + projectiles + gems + particles).
+	pub fun EntityCount(self) -> I64 {
+		ActiveEntityCount(self.state)
+	}
+}
+
+/// Builds a deterministic 600-frame `stress_600` replay script using `replay.ReplayRecorder`.
+pub fun BuildStress600Replay(seed: U64) -> List[U8] ! String {
+	let rec = replay.ReplayRecorder.New(seed)
+	var f: I64 = 0
+	for f < STRESS_FRAMES {
+		let phase = f % 240
+		if f == 0 {
+			_ = rec.RecordEvent(.KeyDown(input.KEY_D))
+		} else if phase == 60 {
+			_ = rec.RecordEvent(.KeyUp(input.KEY_D))
+			_ = rec.RecordEvent(.KeyDown(input.KEY_S))
+		} else if phase == 120 {
+			_ = rec.RecordEvent(.KeyUp(input.KEY_S))
+			_ = rec.RecordEvent(.KeyDown(input.KEY_A))
+		} else if phase == 180 {
+			_ = rec.RecordEvent(.KeyUp(input.KEY_A))
+			_ = rec.RecordEvent(.KeyDown(input.KEY_W))
+		} else if phase == 0 && f > 0 {
+			_ = rec.RecordEvent(.KeyUp(input.KEY_W))
+			_ = rec.RecordEvent(.KeyDown(input.KEY_D))
+		}
+		if f == 90 || f == 210 || f == 330 || f == 450 {
+			_ = rec.RecordEvent(.KeyDown(input.KEY_SPACE))
+		} else if f == 92 || f == 212 || f == 332 || f == 452 {
+			_ = rec.RecordEvent(.KeyUp(input.KEY_SPACE))
+		}
+		match rec.CommitFrame(FIXED_DT_MS) {
+			.Ok(_) => {}
+			.Err(e) => return .Err("replay commit failed: " + e.ToString())
+		}
+		f += 1
+	}
+	match rec.Encode() {
+		.Ok(bytes) => .Ok(bytes)
+		.Err(e) => .Err("replay encode failed: " + e.ToString())
+	}
+}

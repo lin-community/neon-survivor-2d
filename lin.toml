@@ -1,0 +1,24 @@
+[package]
+name = "neon-survivor-2d"
+version = "0.1.0"
+lin = ">=0.21.3"
+entry = "src"
+description = "Wave 3 2D high-density neon survivor showcase uniting 13 pure-Lin game packages with native window and WASM dual targets."
+description_zh = "Wave 3 2D 霓虹割草生存实战标杆：串联 13 个纯 Lin 游戏包，支持原生零 SDL 窗口与浏览器 WASM 双端游玩及 600 帧确定性压测。"
+license = "Apache-2.0"
+
+[dependencies]
+"lin-community/ecs" = ">=0.1.3"
+"lin-community/physics2d" = ">=0.1.3"
+"lin-community/pathfinding" = ">=0.1.3"
+"lin-community/draw2d" = ">=0.2.2"
+"lin-community/gui" = ">=0.2.1"
+"lin-community/font" = ">=0.1.6"
+"lin-community/text" = ">=0.1.2"
+audio_mixer = { pkg = "lin-community/audio-mixer", version = ">=0.1.3" }
+"lin-community/audio" = ">=0.1.8"
+"lin-community/tilemap" = ">=0.1.2"
+"lin-community/anim" = ">=0.1.2"
+"lin-community/input" = ">=0.1.2"
+"lin-community/replay" = ">=0.1.2"
+"lin-community/image" = ">=0.2.3"

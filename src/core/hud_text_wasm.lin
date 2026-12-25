@@ -1,0 +1,117 @@
+//! Single-threaded HUD text rasterizer for `wasm32-none` (no `Channel[Bool]`).
+//! Uses `font.RasterWorkspace` + `font.RasterizeGlyphInto` directly without `text.GlyphAtlas`.
+//! WORKAROUND(lin): `text@0.1.2` `GlyphAtlas` unconditionally calls `Channel[Bool].New(1)` which
+//! fails `SEM065` on `wasm32-none`.
+
+@file:When(!BuildTarget.HAS_THREADS)
+
+import draw2d
+import font
+
+pub struct HudTextRenderer {
+	pub ttfFont: font.Font
+	pub ws: font.RasterWorkspace
+	pub covBuf: List[U8]
+	pub scratch: List[U8]
+	pub warmedGlyphs: I64
+	pub nonzeroCjkPixels: I64
+}
+
+pub fun NewHudTextRenderer(ttfBytes: Slice[U8]) -> HudTextRenderer ! String {
+	let buf = List[U8].WithCapacity(ttfBytes.Len())
+	var bi: I64 = 0
+	for bi < ttfBytes.Len() {
+		buf.Push(ttfBytes[bi])
+		bi += 1
+	}
+	let parsed = match font.Font.Parse(buf, font.FontOptions{}) {
+		.Ok(f) => f
+		.Err(e) => return .Err("font parse failed: " + e.ToString())
+	}
+	var ws = font.RasterWorkspace.WithCapacity(256, 64)
+	var covBuf = List[U8].WithCapacity(2048)
+	.Ok(HudTextRenderer{
+		ttfFont: parsed
+		ws: ws
+		covBuf: covBuf
+		scratch: List[U8].WithCapacity(128)
+		warmedGlyphs: 0
+		nonzeroCjkPixels: 0
+	})
+}
+
+fun NextUtf8Codepoint(bytes: Slice[U8], pos: I64) -> struct(U32, I64) {
+	let n = bytes.Len()
+	if pos >= n {
+		return .(0u32, n)
+	}
+	let b0 = bytes[pos] as U32
+	if b0 < 0x80u32 {
+		return .(b0, pos + 1)
+	}
+	if (b0 & 0xE0u32) == 0xC0u32 && pos + 1 < n {
+		let b1 = bytes[pos + 1] as U32
+		return .(((b0 & 0x1Fu32) << 6u32) | (b1 & 0x3Fu32), pos + 2)
+	}
+	if (b0 & 0xF0u32) == 0xE0u32 && pos + 2 < n {
+		let b1 = bytes[pos + 1] as U32
+		let b2 = bytes[pos + 2] as U32
+		return .(((b0 & 0x0Fu32) << 12u32) | ((b1 & 0x3Fu32) << 6u32) | (b2 & 0x3Fu32), pos + 3)
+	}
+	.(0x3Fu32, pos + 1)
+}
+
+pub fun DrawHudTextBytes(
+	var tr: HudTextRenderer,
+	var canvas: draw2d.CanvasRgba,
+	x: I64,
+	y: I64,
+	bytes: Slice[U8],
+	emPx: F64,
+	color: U32
+) {
+	var pos: I64 = 0
+	var penX = x
+	let baselineY = y + (emPx * 0.85) as I64
+	for pos < bytes.Len() {
+		let pair = NextUtf8Codepoint(bytes, pos)
+		let cp = pair.0
+		pos = pair.1
+		let gid = tr.ttfFont.GlyphId(cp)
+		match tr.ttfFont.RasterizeGlyphInto(gid, emPx, var tr.ws, var tr.covBuf) {
+			.Ok(bm) => {
+				if bm.width > 0 && bm.height > 0 {
+					canvas.BlitAlphaMaskStride(
+						penX + bm.left,
+						baselineY - bm.top,
+						tr.covBuf.AsSlice(),
+						bm.width,
+						bm.height,
+						bm.width,
+						color
+					)
+				}
+				penX += if bm.advancePx > 0 {
+					bm.advancePx
+				} else {
+					(emPx * 0.5) as I64
+				}
+			}
+			.Err(_) => {
+				penX += (emPx * 0.5) as I64
+			}
+		}
+	}
+}
+
+pub fun DrawHudText(
+	var tr: HudTextRenderer,
+	var canvas: draw2d.CanvasRgba,
+	x: I64,
+	y: I64,
+	msg: String,
+	emPx: F64,
+	color: U32
+) {
+	DrawHudTextBytes(var tr, var canvas, x, y, msg.Bytes(), emPx, color)
+}

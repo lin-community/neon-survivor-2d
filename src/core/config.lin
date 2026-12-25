@@ -1,0 +1,141 @@
+//! Fixed simulation constants, entity budgets, and MidnightDark Design Tokens (Spec 21b §2.1).
+//! Pure Lin: zero FFI, zero OS clocks, zero IO.
+
+pub const VIEW_W: I64 = 960
+pub const VIEW_H: I64 = 540
+pub const TILE_SIZE: I64 = 32
+pub const MAP_TILES_W: I64 = 64
+pub const MAP_TILES_H: I64 = 64
+pub const WORLD_W: F64 = 2048.0
+pub const WORLD_H: F64 = 2048.0
+
+pub const FIXED_FPS: I64 = 60
+pub const FIXED_DT_SEC: F64 = 1.0 / 60.0
+pub const FIXED_DT_MS: F64 = 1000.0 / 60.0
+pub const STRESS_FRAMES: I64 = 600
+pub const STRESS_SEED: U64 = 0x4E45_4F4E_2026_0001u64
+
+pub const AUDIO_SAMPLE_RATE: I64 = 44100
+pub const AUDIO_CHANNELS: I64 = 2
+pub const AUDIO_FRAMES_PER_TICK: I64 = 735
+pub const AUDIO_MAX_VOICES: I64 = 32
+
+pub const FLOW_REBUILD_INTERVAL: I64 = 15
+
+// Entity budgets & stress peak targets (1,000+ active entities)
+pub const MAX_ENEMIES: I64 = 720
+pub const MAX_PROJECTILES: I64 = 320
+pub const MAX_GEMS: I64 = 256
+pub const MAX_PARTICLES: I64 = 256
+pub const MAX_FLOATING_TEXTS: I64 = 64
+
+pub const STRESS_TARGET_ENEMIES: I64 = 650
+pub const STRESS_TARGET_PROJECTILES: I64 = 250
+pub const STRESS_TARGET_GEMS: I64 = 180
+pub const STRESS_TARGET_PARTICLES: I64 = 120
+
+// Player & weapon constants
+pub const PLAYER_RADIUS: F64 = 12.0
+pub const PLAYER_SPEED: F64 = 195.0
+pub const PLAYER_MAX_HP: F64 = 100.0
+pub const PLAYER_FIRE_COOLDOWN: I64 = 3
+pub const PLAYER_NOVA_COOLDOWN: I64 = 90
+pub const PLAYER_NOVA_RADIUS: F64 = 175.0
+pub const PLAYER_PICKUP_RADIUS: F64 = 92.0
+pub const ENEMY_RADIUS: F64 = 10.0
+pub const GEM_RADIUS: F64 = 6.0
+pub const PROJ_SPEED: F64 = 480.0
+pub const PROJ_TTL_FRAMES: I64 = 68
+
+// MidnightDark Design Tokens (RGBA8888, 0xRRGGBBAA straight alpha)
+pub const COL_BG_DEEP: U32 = 0x0B1220FFu32
+pub const COL_FLOOR_A: U32 = 0x0D1628FFu32
+pub const COL_FLOOR_B: U32 = 0x101B30FFu32
+pub const COL_FLOOR_AXIS: U32 = 0x142442FFu32
+pub const COL_SURFACE_PANEL: U32 = 0x0F172AD8u32
+pub const COL_BORDER: U32 = 0x1E293BFFu32
+pub const COL_WALL_FILL: U32 = 0x16243DFFu32
+pub const COL_WALL_EDGE: U32 = 0x38BDF8FFu32
+pub const COL_WALL_PILLAR: U32 = 0x22D3EEFFu32
+pub const COL_PRIMARY_CYAN: U32 = 0x38BDF8FFu32
+pub const COL_ACCENT_GLOW: U32 = 0x22D3EEFFu32
+pub const COL_ACCENT_GLOW_SOFT: U32 = 0x22D3EE55u32
+pub const COL_TEXT_PRIMARY: U32 = 0xF1F5F9FFu32
+pub const COL_TEXT_MUTED: U32 = 0x94A3B8FFu32
+pub const COL_SUCCESS: U32 = 0x34D399FFu32
+pub const COL_WARN: U32 = 0xFBBF24FFu32
+pub const COL_DANGER: U32 = 0xFB7185FFu32
+pub const COL_ENEMY_MAGENTA: U32 = 0xF472B6FFu32
+pub const COL_ENEMY_ELITE: U32 = 0xFBBF24FFu32
+pub const COL_XP_VIOLET: U32 = 0xA78BFAFFu32
+pub const COL_WHITE: U32 = 0xFFFFFFFFu32
+pub const COL_FLOW_ARROW: U32 = 0x38BDF888u32
+
+// Top-right GUI telemetry panel bounds (8px grid)
+pub const PANEL_W: I64 = 248
+pub const PANEL_H: I64 = 264
+pub const PANEL_MARGIN: I64 = 12
+pub const PANEL_X: I64 = VIEW_W - PANEL_W - PANEL_MARGIN
+pub const PANEL_Y: I64 = PANEL_MARGIN
+
+/// Clamps `v` to `[lo, hi]`.
+@NoGC
+pub fun ClampF64(v: F64, lo: F64, hi: F64) -> F64 {
+	if v < lo {
+		lo
+	} else if v > hi {
+		hi
+	} else {
+		v
+	}
+}
+
+/// Rounds `v` to nearest integer quantized by `scale` for deterministic hashing.
+@NoGC
+pub fun Quantize(v: F64, scale: F64) -> I64 {
+	let s = v * scale
+	if s >= 0.0 {
+		(s + 0.5) as I64
+	} else {
+		(s - 0.5) as I64
+	}
+}
+
+/// Appends raw UTF-8 bytes of `s` into `buf` (zero alloc when capacity suffices).
+pub fun AppendStrBytes(var buf: List[U8], s: String) {
+	let n = s.Len()
+	var i: I64 = 0
+	for i < n {
+		buf.Push(s.ByteAt(i))
+		i += 1
+	}
+}
+
+/// Appends decimal ASCII representation of `v` into `buf` (zero alloc when capacity suffices).
+pub fun AppendI64Bytes(var buf: List[U8], v: I64) {
+	if v == 0 {
+		buf.Push(48u8)
+		return
+	}
+	var u: U64 = if v < 0 {
+		buf.Push(45u8)
+		((v as U64) ^ 0xFFFF_FFFF_FFFF_FFFFu64) + 1u64
+	} else {
+		v as U64
+	}
+	let start = buf.Len()
+	for u > 0u64 {
+		let d = (u % 10u64) as U8
+		buf.Push(48u8 + d)
+		u = u / 10u64
+	}
+	var lo = start
+	var hi = buf.Len() - 1
+	for lo < hi {
+		let tmp = buf[lo]
+		buf[lo] = buf[hi]
+		buf[hi] = tmp
+		lo += 1
+		hi -= 1
+	}
+}

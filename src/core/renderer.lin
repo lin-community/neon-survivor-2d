@@ -1,0 +1,305 @@
+//! Pure Lin software RGBA8888 renderer using `draw2d@0.2.2` (`BlitRgbaBuffer`, AA neon layers).
+//! Composes pre-baked arena map, entities, flowfield debug vectors, particles, HUD text & GUI panel.
+
+import core.math
+import draw2d
+import gui
+
+pub struct Renderer2d {
+	pub canvas: draw2d.CanvasRgba
+	pub staticMapBuf: List[U32]
+	pub staticMapW: I64
+	pub staticMapH: I64
+	pub hudText: HudTextRenderer
+	pub hudGui: HudGuiPanel
+}
+
+/// Pre-bakes the entire 64x64 orthogonal arena floor + neon walls into a flat `RGBA8888` buffer
+/// so steady-state frames blit only the visible 960x540 region via `draw2d.BlitRgbaBuffer`.
+pub fun BakeArenaBuffer(st: ^GameState) -> List[U32] {
+	let mw = MAP_TILES_W * TILE_SIZE
+	let mh = MAP_TILES_H * TILE_SIZE
+	var baked = draw2d.CanvasRgba.NewFilled(mw, mh, COL_BG_DEEP)
+	let floorIdx = match st.map.LayerIndex("floor") {
+		.Some(i) => i
+		.None => -1
+	}
+	let wallIdx = match st.map.LayerIndex("walls") {
+		.Some(i) => i
+		.None => -1
+	}
+	var ty: I64 = 0
+	for ty < MAP_TILES_H {
+		var tx: I64 = 0
+		for tx < MAP_TILES_W {
+			let px = tx * TILE_SIZE
+			let py = ty * TILE_SIZE
+			let fGid = if floorIdx >= 0 {
+				st.map.TileAtIndex(floorIdx, tx, ty)
+			} else {
+				1
+			}
+			let floorCol = if fGid == 3 {
+				COL_FLOOR_AXIS
+			} else if fGid == 2 {
+				COL_FLOOR_B
+			} else {
+				COL_FLOOR_A
+			}
+			baked.FillRect(px, py, TILE_SIZE, TILE_SIZE, floorCol)
+			// Subtle grid lines (#1E293B)
+			baked.HLine(px, py, TILE_SIZE, COL_BORDER)
+			baked.VLine(px, py, TILE_SIZE, COL_BORDER)
+
+			let wGid = if wallIdx >= 0 {
+				st.map.TileAtIndex(wallIdx, tx, ty)
+			} else {
+				0
+			}
+			if wGid != 0 {
+				baked.FillRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2, COL_WALL_FILL)
+				let edge = if wGid >= 6 {
+					COL_WALL_PILLAR
+				} else {
+					COL_WALL_EDGE
+				}
+				baked.DrawRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2, edge)
+				baked.FillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 12, 0x1E3A5FFF)
+			}
+			tx += 1
+		}
+		ty += 1
+	}
+	baked.Pixels()
+}
+
+pub fun NewRenderer2d(st: ^GameState, ttfBytes: Slice[U8]) -> Renderer2d ! String {
+	let hudText = try NewHudTextRenderer(ttfBytes)
+	let hudGui = NewHudGuiPanel()
+	let baked = BakeArenaBuffer(st)
+	.Ok(Renderer2d{
+		canvas: draw2d.CanvasRgba.NewFilled(VIEW_W, VIEW_H, COL_BG_DEEP)
+		staticMapBuf: baked
+		staticMapW: MAP_TILES_W * TILE_SIZE
+		staticMapH: MAP_TILES_H * TILE_SIZE
+		hudText: hudText
+		hudGui: hudGui
+	})
+}
+
+/// Renders one complete `960x540` `RGBA8888` frame in place.
+pub fun RenderFrame(var ren: Renderer2d, st: ^GameState, tel: FrameTelemetry, guiInput: gui.GuiInput) {
+	var cv = ren.canvas
+
+	// 1. Blit visible viewport slice of pre-baked static arena map via draw2d.BlitRgbaBuffer.
+	// Skip full-screen ClearAll when staticMapBuf completely covers the 960x540 viewport.
+	let camX = st.camX
+	let camY = st.camY
+	let camXi = Quantize(camX, 1.0)
+	let camYi = Quantize(camY, 1.0)
+	let mapW = ren.staticMapW
+	let mapH = ren.staticMapH
+	if camXi < 0 || camYi < 0 || camXi + VIEW_W > mapW || camYi + VIEW_H > mapH {
+		cv.ClearAll(COL_BG_DEEP)
+	}
+	cv.BlitRgbaBuffer(-camXi, -camYi, ren.staticMapBuf.AsSlice(), mapW, mapH, mapW, false)
+
+	let viewWf = VIEW_W as F64
+	let viewHf = VIEW_H as F64
+	let posStore = st.posStore
+	let velStore = st.velStore
+	let hpStore = st.hpStore
+	let gemStore = st.gemStore
+	let enemyStore = st.enemyStore
+	let projStore = st.projStore
+	let particles = st.particles
+
+	// 2. Optional FlowField debug direction overlay
+	if st.settings.showFlow {
+		let startTx = ClampTileCoord((camX / 32.0) as I32, MAP_TILES_W as I32)
+		let startTy = ClampTileCoord((camY / 32.0) as I32, MAP_TILES_H as I32)
+		let endTx = ClampTileCoord(((camX + viewWf) / 32.0) as I32 + 1, MAP_TILES_W as I32)
+		let endTy = ClampTileCoord(((camY + viewHf) / 32.0) as I32 + 1, MAP_TILES_H as I32)
+		var ty = startTy
+		for ty < endTy {
+			var tx = startTx
+			for tx < endTx {
+				let d = st.flow.DirectionAt(tx, ty)
+				if d.x != 0 || d.y != 0 {
+					let cx = tx as F64 * 32.0 + 16.0 - camX
+					let cy = ty as F64 * 32.0 + 16.0 - camY
+					cv.DrawLineAA(cx, cy, cx + d.x as F64 * 10.0, cy + d.y as F64 * 10.0, 1.2, COL_FLOW_ARROW)
+				}
+				tx += 1 as I32
+			}
+			ty += 1 as I32
+		}
+	}
+
+	// 3. Draw XP gems (violet neon diamonds)
+	let gCount = gemStore.Len()
+	var i: I64 = 0
+	for i < gCount {
+		let ent = gemStore.EntityAt(i)
+		match posStore.Get(ent) {
+			.Some(p) => {
+				let sx = p.x - camX
+				let sy = p.y - camY
+				if sx >= -12.0 && sx <= viewWf + 12.0 && sy >= -12.0 && sy <= viewHf + 12.0 {
+					let xi = Quantize(sx, 1.0)
+					let yi = Quantize(sy, 1.0)
+					cv.FillTriangle(xi, yi - 6, xi + 5, yi, xi, yi + 6, COL_XP_VIOLET)
+					cv.FillTriangle(xi, yi - 6, xi - 5, yi, xi, yi + 6, COL_ACCENT_GLOW)
+				}
+			}
+			.None => {}
+		}
+		i += 1
+	}
+
+	// 4. Draw enemies (magenta swarm / amber elites + AA outline + hit flash)
+	let eCount = enemyStore.Len()
+	i = 0
+	for i < eCount {
+		let ent = enemyStore.EntityAt(i)
+		let tag = enemyStore.ValueAt(i)
+		match posStore.Get(ent) {
+			.Some(p) => {
+				let sx = p.x - camX
+				let sy = p.y - camY
+				if sx >= -24.0 && sx <= viewWf + 24.0 && sy >= -24.0 && sy <= viewHf + 24.0 {
+					var flash = 0.0
+					match hpStore.Get(ent) {
+						.Some(hp) => {
+							flash = hp.flashTimer
+						}
+						.None => {}
+					}
+					let rad = tag.radius * HitScaleBounce(flash)
+					let fillCol = if flash > 0.25 {
+						COL_WHITE
+					} else if tag.kind == 1 {
+						COL_ENEMY_ELITE
+					} else {
+						COL_ENEMY_MAGENTA
+					}
+					cv.FillCircleAA(sx, sy, rad + 3.0, 0xF472B638u32)
+					cv.FillCircleAA(sx, sy, rad, fillCol)
+					cv.StrokeCircleAA(sx, sy, rad, 1.2, COL_TEXT_PRIMARY)
+				}
+			}
+			.None => {}
+		}
+		i += 1
+	}
+
+	// 5. Draw projectiles (cyan laser bolts with AA trail)
+	let pCount = projStore.Len()
+	i = 0
+	for i < pCount {
+		let ent = projStore.EntityAt(i)
+		match posStore.Get(ent) {
+			.Some(p) => {
+				let sx = p.x - camX
+				let sy = p.y - camY
+				if sx >= -16.0 && sx <= viewWf + 16.0 && sy >= -16.0 && sy <= viewHf + 16.0 {
+					match velStore.Get(ent) {
+						.Some(v) => {
+							let tx = sx - v.vx * 0.025
+							let ty = sy - v.vy * 0.025
+							cv.DrawLineAA(tx, ty, sx, sy, 3.0, COL_ACCENT_GLOW)
+						}
+						.None => {}
+					}
+					cv.FillCircleAA(sx, sy, 3.5, COL_WHITE)
+				}
+			}
+			.None => {}
+		}
+		i += 1
+	}
+
+	// 6. Draw particles (ring buffer)
+	let nPart = particles.Len()
+	i = 0
+	for i < nPart {
+		let pt = particles[i]
+		if pt.active {
+			let sx = pt.x - camX
+			let sy = pt.y - camY
+			if sx >= -8.0 && sx <= viewWf + 8.0 && sy >= -8.0 && sy <= viewHf + 8.0 {
+				let r = Quantize(pt.size * ClampF64(pt.life / pt.maxLife, 0.25, 1.0), 1.0)
+				cv.FillCircle(Quantize(sx, 1.0), Quantize(sy, 1.0), if r < 1 { 1 } else { r }, pt.color)
+			}
+		}
+		i += 1
+	}
+
+	// 7. Draw player hero & pulse nova ring
+	let px = st.playerX - camX
+	let py = st.playerY - camY
+	if st.novaRingProgress > 0.0 && st.novaRingProgress < 1.0 {
+		let nr = NovaRingRadius(st.novaRingProgress)
+		cv.StrokeCircleAA(px, py, nr, 3.5, COL_PRIMARY_CYAN)
+		cv.StrokeCircleAA(px, py, nr * 0.88, 1.5, COL_ACCENT_GLOW)
+	}
+	cv.FillCircleAA(px, py, PLAYER_RADIUS + 8.0, COL_ACCENT_GLOW_SOFT)
+	cv.FillCircleAA(px, py, PLAYER_RADIUS, if st.playerFlash > 0.3 {
+		COL_DANGER
+	} else {
+		COL_PRIMARY_CYAN
+	})
+	cv.FillCircleAA(px, py, 6.0, COL_WHITE)
+	cv.DrawLineAA(px, py, px + st.playerAimX * 22.0, py + st.playerAimY * 22.0, 2.2, COL_ACCENT_GLOW)
+
+	// 8. Top-left CJK+ASCII HUD badge (zero-alloc scratch formatting + direct GlyphAtlas blit)
+	cv.FillRoundedRect(12, 12, 268, 72, 10, 0x0F172AFFu32)
+	cv.DrawRoundedRect(12, 12, 268, 72, 10, COL_BORDER)
+	cv.HLine(22, 12, 248, COL_PRIMARY_CYAN)
+
+	ren.hudText.scratch.Clear()
+	AppendStrBytes(var ren.hudText.scratch, "霓虹幸存者  波次 ")
+	AppendI64Bytes(var ren.hudText.scratch, tel.wave)
+	DrawHudTextBytes(var ren.hudText, var cv, 24, 20, ren.hudText.scratch.AsSlice(), 16.0, COL_PRIMARY_CYAN)
+
+	ren.hudText.scratch.Clear()
+	AppendStrBytes(var ren.hudText.scratch, "实体 ")
+	AppendI64Bytes(var ren.hudText.scratch, tel.activeEntities)
+	AppendStrBytes(var ren.hudText.scratch, "  分数 ")
+	AppendI64Bytes(var ren.hudText.scratch, tel.score)
+	DrawHudTextBytes(var ren.hudText, var cv, 24, 42, ren.hudText.scratch.AsSlice(), 15.0, COL_TEXT_PRIMARY)
+
+	ren.hudText.scratch.Clear()
+	AppendStrBytes(var ren.hudText.scratch, "按空格爆裂  休眠 ")
+	AppendI64Bytes(var ren.hudText.scratch, tel.sleepingBodies)
+	DrawHudTextBytes(var ren.hudText, var cv, 24, 62, ren.hudText.scratch.AsSlice(), 14.0, COL_TEXT_MUTED)
+
+	// 9. Bottom-left XP progress bar
+	let barX: I64 = 12
+	let barY: I64 = VIEW_H - 22
+	let barW: I64 = 280
+	let xpRatio = if st.playerXpNext > 0 {
+		ClampF64(st.playerXp as F64 / st.playerXpNext as F64, 0.0, 1.0)
+	} else {
+		0.0
+	}
+	cv.FillRoundedRect(barX, barY, barW, 10, 4, COL_BORDER)
+	let fillW = Quantize(xpRatio * (barW - 2) as F64, 1.0)
+	if fillW > 0 {
+		cv.FillRoundedRect(barX + 1, barY + 1, fillW, 8, 3, COL_XP_VIOLET)
+	}
+
+	// 10. Top-right gui@0.2.1 MidnightDark telemetry panel
+	var nextSettings = st.settings
+	RenderTelemetryPanel(var ren.hudGui, var cv, tel, var nextSettings, guiInput)
+	st.settings = nextSettings
+
+	// 11. Subtle bottom status strip
+	let statusCol = if st.settings.paused {
+		COL_WARN
+	} else {
+		COL_SUCCESS
+	}
+	cv.FillCircle(barX + barW + 18, barY + 5, 4, statusCol)
+	ren.canvas = cv
+}

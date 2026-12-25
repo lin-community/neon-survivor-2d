@@ -1,0 +1,80 @@
+//! Headless desktop shell tests using `window.Window.OpenMock` (zero GPU/display required).
+
+@file:When(BuildTarget.IS_TEST)
+
+import input
+import std.testing
+import window
+
+@Test
+fun TestMockWindowEventPumpAndPresentRgba(t: ^testing.Test) {
+	let cfg = window.WindowConfig{
+		title: "Neon Survivor 2D Mock"
+		width: 320 as I32
+		height: 180 as I32
+		resizable: false
+		visible: false
+	}
+	var win = match window.Window.OpenMock(cfg) {
+		.Ok(w) => w
+		.Err(e) => {
+			t.Fail("OpenMock failed: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		win.Close()
+	}
+
+	let scale = win.ScaleFactor()
+	t.Assert(scale >= 1.0, "mock scale factor >= 1.0")
+	let handle = win.NativeHandle()
+	t.Assert(handle.windowHandle != 0usize, "mock native handle populated")
+
+	let im = input.InputMap.New()
+	_ = im.BindKey("left", input.KEY_A)
+	_ = im.BindKey("nova", input.KEY_SPACE)
+	let ist = input.InputState.New(im)
+
+	let quit = match PumpWindowEvents(var win, ist) {
+		.Ok(q) => q
+		.Err(e) => {
+			t.Fail("PumpWindowEvents failed: " + e)
+			return
+		}
+	}
+	t.Assert(!quit, "empty event queue does not quit")
+
+	let total: I64 = 320 * 180
+	let pixels = List[U32].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		pixels.Push(0x0B1220FFu32)
+		i += 1
+	}
+	match win.PresentRgbaU32(pixels.AsSlice(), 320 as I32, 180 as I32) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("PresentRgbaU32 failed: " + e.ToString())
+	}
+
+	// Verify Close is idempotent
+	win.Close()
+	win.Close()
+	t.Assert(win.IsClosed(), "window closed idempotently")
+}
+
+@Test
+fun TestKeyCodeMapping(t: ^testing.Test) {
+	match MapKeyCode(.W) {
+		.Some(k) => t.Equal(k, input.KEY_W)
+		.None => t.Fail("expected W mapped")
+	}
+	match MapKeyCode(.Space) {
+		.Some(k) => t.Equal(k, input.KEY_SPACE)
+		.None => t.Fail("expected Space mapped")
+	}
+	match MapKeyCode(.Escape) {
+		.Some(k) => t.Equal(k, input.KEY_ESCAPE)
+		.None => t.Fail("expected Escape mapped")
+	}
+}

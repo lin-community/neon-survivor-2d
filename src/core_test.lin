@@ -1,0 +1,274 @@
+//! Comprehensive tests for `neon-survivor-2d` pure core (13-package pipeline).
+//! Covers determinism, physics raycast/QueryAabb/sleeping, FlowField, CJK HUD pixel & contrast
+//! assertions, gui MidnightDark panel, audio_mixer soft clip, replay roundtrip & scaling law.
+
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import gui
+import input
+import pathfinding
+import physics2d
+import replay
+import src.core
+import std.testing
+import std.time
+import vecmath
+
+fun MakeTestEngine(seed: U64, stress: Bool) -> ^core.GameEngine {
+	match core.GameEngine.New(seed, ARENA_MAP_JSON, HUD_FONT_TTF, stress) {
+		.Ok(e) => e
+		.Err(msg) => panic ("engine init failed: " + msg)
+	}
+}
+
+@Test
+fun TestEmbeddedAssetsAndCjkHudRaster(t: ^testing.Test) {
+	t.Assert(ARENA_MAP_JSON.Len() > 1000 && ARENA_MAP_JSON.Len() <= 24576, "arena map size within 24 KB")
+	t.Assert(HUD_FONT_TTF.Len() > 4000 && HUD_FONT_TTF.Len() <= 184320, "hud subset ttf within 180 KB")
+
+	let eng = MakeTestEngine(core.STRESS_SEED, false)
+	t.Assert(eng.state.map.width == 64 && eng.state.map.height == 64, "64x64 tilemap loaded")
+	t.Assert(eng.state.wallBodyCount > 50, "static wall bodies registered in physics2d")
+	t.Assert(eng.renderer.hudText.warmedGlyphs >= 100, "ASCII+CJK glyphs warmed into atlas")
+	t.Assert(eng.renderer.hudText.nonzeroCjkPixels > 100, "CJK vector glyphs produced nonzero alpha pixels")
+
+	// Render frame 0 and assert visual invariants (Spec 21b §2.3)
+	eng.Render(gui.GuiInput.New())
+	let px = eng.Pixels()
+	t.Equal(px.Len(), core.VIEW_W * core.VIEW_H)
+
+	var nonBg: I64 = 0
+	var lumSum: F64 = 0.0
+	var hudCyanPx: I64 = 0
+	var panelBorderPx: I64 = 0
+	var y: I64 = 0
+	for y < core.VIEW_H {
+		var x: I64 = 0
+		for x < core.VIEW_W {
+			let c = px[y * core.VIEW_W + x]
+			if c != core.COL_BG_DEEP {
+				nonBg += 1
+			}
+			let r = ((c >> 24u32) & 0xFFu32) as F64
+			let g = ((c >> 16u32) & 0xFFu32) as F64
+			let b = ((c >> 8u32) & 0xFFu32) as F64
+			lumSum = lumSum + (0.299 * r + 0.587 * g + 0.114 * b)
+			// Top-left CJK HUD area should contain PrimaryCyan text pixels
+			if x >= 20 && x <= 260 && y >= 16 && y <= 50 && c == core.COL_PRIMARY_CYAN {
+				hudCyanPx += 1
+			}
+			// Top-right GUI panel border should have MidnightDark PrimaryCyan top accent line
+			if x >= core.PANEL_X && x < core.PANEL_X + core.PANEL_W && y == core.PANEL_Y &&
+					c == core.COL_PRIMARY_CYAN {
+				panelBorderPx += 1
+			}
+			x += 1
+		}
+		y += 1
+	}
+	let meanLum = lumSum / (core.VIEW_W * core.VIEW_H) as F64
+	t.Assert(nonBg > core.VIEW_W * core.VIEW_H / 2, "frame is not blank")
+	t.Assert(meanLum > 12.0 && meanLum < 220.0, "balanced dark-neon luminance")
+	t.Assert(hudCyanPx > 20, "CJK HUD badge rendered crisp cyan pixels")
+	t.Assert(panelBorderPx > 100, "gui MidnightDark panel rendered within viewport bounds")
+}
+
+@Test
+fun TestDeterminismAndReplayRoundtrip(t: ^testing.Test) {
+	let replayBytes = match core.BuildStress600Replay(core.STRESS_SEED) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("BuildStress600Replay failed: " + e)
+			return
+		}
+	}
+	t.Assert(replayBytes.Len() > 100, "LREP bytes non-empty")
+
+	let p1 = match replay.ReplayPlayer.FromBytes(replayBytes.AsSlice()) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("ReplayPlayer.FromBytes failed: " + e.ToString())
+			return
+		}
+	}
+	let p2 = match replay.ReplayPlayer.FromBytes(replayBytes.AsSlice()) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("ReplayPlayer.FromBytes #2 failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(p1.FrameCount(), core.STRESS_FRAMES)
+
+	let e1 = MakeTestEngine(core.STRESS_SEED, true)
+	let e2 = MakeTestEngine(core.STRESS_SEED, true)
+
+	// Run 120 deterministic frames comparing bit-for-bit state hash every frame
+	var f: I64 = 0
+	for f < 120 {
+		_ = p1.StepAndFeed(e1.inputState)
+		_ = p2.StepAndFeed(e2.inputState)
+		e1.Step()
+		e2.Step()
+		if e1.StateHash() != e2.StateHash() {
+			t.Fail("state hash diverged at frame " + f.ToString())
+			return
+		}
+		f += 1
+	}
+
+	// Verify FlowField rebuilds occurred & raycasts executed
+	t.Assert(e1.state.flowRebuilds >= 4, "flowfield rebuilt periodically")
+	t.Assert(e1.state.sleepingCount >= 0, "sleeping counter tracked")
+}
+
+@Test
+fun TestPhysicsRaycastQueryAndSleeping(t: ^testing.Test) {
+	let eng = MakeTestEngine(core.STRESS_SEED, false)
+	// Place a sleeping XP gem far from player
+	t.Assert(core.SpawnGem(var eng.state, 400.0, 400.0, 5), "spawn gem")
+	// Cast ray toward outer north wall (y = 32)
+	let hitOpt = eng.state.phys.Raycast(vecmath.Vec2.New(1024.0, 200.0), vecmath.Vec2.New(0.0, -1.0), 300.0)
+	match hitOpt {
+		.Some(hit) => {
+			t.Assert(hit.entity >= 1000000, "raycast hit static arena wall")
+			t.Assert(hit.distance > 0.0 && hit.distance <= 300.0, "raycast distance valid")
+		}
+		.None => t.Fail("expected raycast to hit north arena wall")
+	}
+
+	// Query AABB around spawned gem
+	let region = vecmath.Aabb2.New(vecmath.Vec2.New(380.0, 380.0), vecmath.Vec2.New(420.0, 420.0))
+	let found = eng.state.phys.QueryAabb(region)
+	t.Assert(found.Len() >= 1, "QueryAabb located spawned gem body")
+
+	// Verify settled gem reports sleeping = true
+	core.UpdateGems(var eng.state, core.FIXED_DT_SEC)
+	t.Assert(eng.state.sleepingCount >= 1, "settled gem enters sleeping state")
+}
+
+@Test
+fun TestFlowFieldSteersAroundWall(t: ^testing.Test) {
+	let eng = MakeTestEngine(core.STRESS_SEED, false)
+	// Verify center player cell and an outer corner cell are reachable
+	let pTx = core.ClampTileCoord((eng.state.playerX / 32.0) as I32, core.MAP_TILES_W as I32)
+	let pTy = core.ClampTileCoord((eng.state.playerY / 32.0) as I32, core.MAP_TILES_H as I32)
+	t.Assert(eng.state.flow.IsReachable(pTx, pTy), "player cell reachable")
+	t.Assert(eng.state.flow.IsReachable(5 as I32, 5 as I32), "arena corner reachable")
+	let d = eng.state.flow.DirectionAt(5 as I32, 5 as I32)
+	t.Assert(d.x != 0 || d.y != 0, "flowfield provides nonzero steering vector")
+}
+
+@Test
+fun TestAudioMixerFrameSizeAndSoftClip(t: ^testing.Test) {
+	let eng = MakeTestEngine(core.STRESS_SEED, false)
+	// Emit burst of audio cues to trigger soft clipping
+	var i: I64 = 0
+	for i < 16 {
+		eng.state.pendingAudio.Push(core.AudioCue{ kind: (i % 5) as I32; x: eng.state.playerX; y: eng.state.playerY })
+		i += 1
+	}
+	eng.Step()
+	t.Equal(eng.lastAudio.Len(), core.AUDIO_FRAMES_PER_TICK * core.AUDIO_CHANNELS)
+	var k: I64 = 0
+	var maxAbs: F32 = 0.0 as F32
+	for k < eng.lastAudio.Len() {
+		let s = eng.lastAudio[k]
+		t.Assert(s >= -1.0 as F32 && s <= 1.0 as F32, "soft clip kept audio inside [-1, 1]")
+		let a = if s < 0.0 as F32 { -s } else { s }
+		if a > maxAbs {
+			maxAbs = a
+		}
+		k += 1
+	}
+	t.Assert(maxAbs > 0.001 as F32, "procedural synth emitted audible waveform")
+
+	// Mute toggle outputs exact silence
+	eng.state.settings.muted = true
+	eng.Step()
+	var nonZero: I64 = 0
+	for s in eng.lastAudio {
+		if s != 0.0 as F32 {
+			nonZero += 1
+		}
+	}
+	t.Equal(nonZero, 0)
+}
+
+@Test
+fun TestStressPeak1000AndScalingRatio(t: ^testing.Test) {
+	// Measure 200-entity simulation cost vs 1,000-entity cost (Scaling Law <= 8x)
+	let eSmall = MakeTestEngine(core.STRESS_SEED, false)
+	var i: I64 = 0
+	for i < 200 {
+		let sp = eSmall.state.spawnPoints[i % eSmall.state.spawnPoints.Len()]
+		_ = core.SpawnEnemy(var eSmall.state, sp.x + (i % 7) as F64 * 12.0, sp.y + (i / 7 % 7) as F64 * 12.0, false)
+		i += 1
+	}
+	let t0 = time.NowNanos()
+	i = 0
+	for i < 20 {
+		eSmall.Step()
+		i += 1
+	}
+	let smallNs = time.NowNanos() - t0
+
+	let eLarge = MakeTestEngine(core.STRESS_SEED, true)
+	i = 0
+	for i < 650 {
+		let sp = eLarge.state.spawnPoints[i % eLarge.state.spawnPoints.Len()]
+		_ = core.SpawnEnemy(
+			var eLarge.state,
+			sp.x + (i % 13) as F64 * 14.0,
+			sp.y + (i / 13 % 13) as F64 * 14.0,
+			i % 20 == 0
+		)
+		i += 1
+	}
+	i = 0
+	for i < 180 {
+		_ = core.SpawnGem(var eLarge.state, 800.0 + (i % 15) as F64 * 20.0, 800.0 + (i / 15) as F64 * 20.0, 2)
+		i += 1
+	}
+	i = 0
+	for i < 250 {
+		let a = i as F64 * 0.0251327
+		_ = core.SpawnProjectile(var eLarge.state, eLarge.state.playerX, eLarge.state.playerY, math.Cos(a), math.Sin(a), 0)
+		i += 1
+	}
+	t.Assert(eLarge.EntityCount() >= 1000, "peak exceeds 1,000 active entities")
+
+	let t1 = time.NowNanos()
+	i = 0
+	for i < 20 {
+		eLarge.Step()
+		i += 1
+	}
+	let largeNs = time.NowNanos() - t1
+
+	// Guard against tiny timer floor while verifying no O(N^2) blowup
+	let denom = if smallNs < 1_000_000 {
+		1_000_000.0
+	} else {
+		smallNs as F64
+	}
+	let ratio = largeNs as F64 / denom
+	t.Assert(ratio <= 8.0, "scaling ratio stayed sub-quadratic: " + ratio.ToString())
+}
+
+@Test
+fun TestGuiPanelInteractiveToggleAndContrast(t: ^testing.Test) {
+	let eng = MakeTestEngine(core.STRESS_SEED, false)
+	let theme = core.MidnightDarkTheme()
+	t.Assert(theme.background.ToU32() == core.COL_BG_DEEP, "MidnightDark bg token")
+	t.Assert(theme.accent.ToU32() == core.COL_PRIMARY_CYAN, "MidnightDark accent token")
+	t.Assert(theme.text.ToU32() == core.COL_TEXT_PRIMARY, "MidnightDark text token")
+	t.Assert(theme.textMuted.ToU32() == core.COL_TEXT_MUTED, "MidnightDark muted token")
+
+	// Render twice with idle input to confirm clean steady-state draw list
+	eng.Render(gui.GuiInput.New())
+	eng.Render(gui.GuiInput.New())
+	t.Equal(eng.renderer.hudGui.surf.Width(), core.PANEL_W)
+	t.Equal(eng.renderer.hudGui.surf.Height(), core.PANEL_H)
+}

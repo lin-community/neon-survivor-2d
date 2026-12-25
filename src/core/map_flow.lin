@@ -1,0 +1,159 @@
+//! Tilemap loading, static physics2d wall generation, and Dijkstra FlowField management.
+//! Pure Lin: consumes `tilemap`, `physics2d`, `pathfinding`.
+
+import pathfinding
+import physics2d
+import tilemap
+import vecmath
+
+pub struct MapInitResult {
+	pub map: tilemap.TileMap
+	pub grid: pathfinding.GridMap
+	pub flow: pathfinding.FlowField
+	pub ws: pathfinding.PathWorkspace
+	pub playerSpawn: vecmath.Vec2
+	pub enemySpawns: List[vecmath.Vec2]
+	pub wallBodies: I64
+}
+
+pub fun BuildMapAndFlow(mapJson: String, phys: ^physics2d.World2d) -> MapInitResult ! String {
+	let parsed = match tilemap.TileMap.Parse(mapJson) {
+		.Ok(m) => m
+		.Err(e) => return .Err("tilemap parse failed: " + e.ToString())
+	}
+
+	let w = parsed.width as I32
+	let h = parsed.height as I32
+	let ts = parsed.tileWidth as F64
+	var grid = match pathfinding.GridMap.New(w, h) {
+		.Ok(g) => g
+		.Err(e) => return .Err("grid alloc failed: " + e.ToString())
+	}
+
+	var wallBodies: I64 = 0
+	var nextWallId: I64 = 1000000
+	var ty: I64 = 0
+	for ty < parsed.height {
+		var tx: I64 = 0
+		for tx < parsed.width {
+			if parsed.IsSolid(tx, ty) {
+				grid.SetBlocked(tx as I32, ty as I32, true)
+				// Register static AABB body in physics2d for wall collision & raycasts
+				let cx = tx as F64 * ts + ts * 0.5
+				let cy = ty as F64 * ts + ts * 0.5
+				match phys.AddBody(physics2d.Body{
+					entity: nextWallId
+					pos: vecmath.Vec2.New(cx, cy)
+					vel: vecmath.Vec2.Zero()
+					shape: .Aabb{ halfX: ts * 0.5; halfY: ts * 0.5 }
+					mass: 0.0
+					restitution: 0.1
+					friction: 0.2
+					isStatic: true
+					sleeping: false
+				}) {
+					.Ok(_) => {
+						nextWallId += 1
+						wallBodies += 1
+					}
+					.Err(_) => {}
+				}
+			}
+			tx += 1
+		}
+		ty += 1
+	}
+
+	// Extract spawn points from Tiled object layer
+	var playerSpawn = vecmath.Vec2.New(WORLD_W * 0.5, WORLD_H * 0.5)
+	let pObjs = parsed.ObjectsNamed("player_spawn")
+	if pObjs.Len() > 0 {
+		playerSpawn = vecmath.Vec2.New(pObjs[0].x + 16.0, pObjs[0].y + 16.0)
+	}
+
+	let enemySpawns: List[vecmath.Vec2] = []
+	let allObjs = parsed.Objects()
+	var oi: I64 = 0
+	for oi < allObjs.Len() {
+		let obj = allObjs[oi]
+		if obj.className == "enemy" {
+			enemySpawns.Push(vecmath.Vec2.New(obj.x, obj.y))
+		}
+		oi += 1
+	}
+	if enemySpawns.Len() == 0 {
+		enemySpawns.Push(vecmath.Vec2.New(240.0, 240.0))
+		enemySpawns.Push(vecmath.Vec2.New(WORLD_W - 240.0, 240.0))
+		enemySpawns.Push(vecmath.Vec2.New(WORLD_W - 240.0, WORLD_H - 240.0))
+		enemySpawns.Push(vecmath.Vec2.New(240.0, WORLD_H - 240.0))
+	}
+
+	let startTx = ClampTileCoord((playerSpawn.x / ts) as I32, w)
+	let startTy = ClampTileCoord((playerSpawn.y / ts) as I32, h)
+	let goal = pathfinding.GridPos{ x: startTx; y: startTy }
+	var ws = pathfinding.PathWorkspace.WithCapacity(w, h)
+	var flow = pathfinding.FlowField.New(w, h, goal)
+	pathfinding.BuildFlowFieldInto(grid, goal, pathfinding.PathOptions.Default(), var ws, var flow)
+
+	.Ok(MapInitResult{
+		map: parsed
+		grid: grid
+		flow: flow
+		ws: ws
+		playerSpawn: playerSpawn
+		enemySpawns: enemySpawns
+		wallBodies: wallBodies
+	})
+}
+
+@NoGC
+pub fun ClampTileCoord(v: I32, limit: I32) -> I32 {
+	if v < 0 as I32 {
+		0 as I32
+	} else if v >= limit {
+		limit - 1 as I32
+	} else {
+		v
+	}
+}
+
+/// Rebuilds the single-target Dijkstra flow field every `FLOW_REBUILD_INTERVAL` frames
+/// or whenever the player crosses into a new `32x32` tile cell.
+pub fun MaybeRebuildFlow(var st: ^GameState) {
+	let ts = TILE_SIZE as F64
+	let tx = ClampTileCoord((st.playerX / ts) as I32, MAP_TILES_W as I32)
+	let ty = ClampTileCoord((st.playerY / ts) as I32, MAP_TILES_H as I32)
+	let tileChanged = tx != st.lastPlayerTx || ty != st.lastPlayerTy
+	let intervalHit = st.frameIndex > 0 && st.frameIndex % FLOW_REBUILD_INTERVAL == 0
+	if tileChanged || intervalHit {
+		let goal = pathfinding.GridPos{ x: tx; y: ty }
+		pathfinding.BuildFlowFieldInto(st.grid, goal, pathfinding.PathOptions.Default(), var st.pathWs, var st.flow)
+		st.lastPlayerTx = tx
+		st.lastPlayerTy = ty
+		st.flowRebuilds += 1
+	}
+}
+
+/// Resolves world-space point collision against solid tiles (fast clamp helper).
+pub fun ClampToWalkable(st: ^GameState, x: F64, y: F64, radius: F64) -> vecmath.Vec2 {
+	let minBound = TILE_SIZE as F64 + radius
+	let maxBoundX = WORLD_W - TILE_SIZE as F64 - radius
+	let maxBoundY = WORLD_H - TILE_SIZE as F64 - radius
+	let cx = ClampF64(x, minBound, maxBoundX)
+	let cy = ClampF64(y, minBound, maxBoundY)
+	let tx = ClampTileCoord((cx / TILE_SIZE as F64) as I32, MAP_TILES_W as I32) as I64
+	let ty = ClampTileCoord((cy / TILE_SIZE as F64) as I32, MAP_TILES_H as I32) as I64
+	if !st.map.IsSolid(tx, ty) {
+		return vecmath.Vec2.New(cx, cy)
+	}
+	// Push back toward player tile center or nearest walkable neighbor
+	let ptx = ClampTileCoord((st.playerX / TILE_SIZE as F64) as I32, MAP_TILES_W as I32) as I64
+	let pty = ClampTileCoord((st.playerY / TILE_SIZE as F64) as I32, MAP_TILES_H as I32) as I64
+	if !st.map.IsSolid(ptx, ty) {
+		return vecmath.Vec2.New(ptx as F64 * 32.0 + 16.0, cy)
+	}
+	if !st.map.IsSolid(tx, pty) {
+		return vecmath.Vec2.New(cx, pty as F64 * 32.0 + 16.0)
+	}
+	vecmath.Vec2.New(st.playerX, st.playerY)
+}

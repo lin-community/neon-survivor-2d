@@ -1,0 +1,151 @@
+//! Animation tweens (`anim` package) and zero-allocation ring-buffer particle / floating-text FX.
+
+import anim
+import core.math
+
+pub struct FxTweens {
+	pub hitFlash: anim.Tween
+	pub novaRing: anim.Tween
+	pub waveBanner: anim.Tween
+}
+
+pub fun NewFxTweens() -> FxTweens ! String {
+	let hitFlash = match anim.Tween.New(1.0, 0.0, 180.0, .QuadOut, .Once) {
+		.Ok(t) => t
+		.Err(e) => return .Err("hitFlash tween: " + e.ToString())
+	}
+	let novaRing = match anim.Tween.New(16.0, PLAYER_NOVA_RADIUS, 360.0, .CubicOut, .Once) {
+		.Ok(t) => t
+		.Err(e) => return .Err("novaRing tween: " + e.ToString())
+	}
+	let waveBanner = match anim.Tween.New(0.0, 1.0, 420.0, .BackOut, .Once) {
+		.Ok(t) => t
+		.Err(e) => return .Err("waveBanner tween: " + e.ToString())
+	}
+	.Ok(FxTweens{ hitFlash: hitFlash; novaRing: novaRing; waveBanner: waveBanner })
+}
+
+/// Evaluates magnetic pull easing using `anim.ApplyEasing(.InQuad, t)`.
+@NoGC
+pub fun GemMagnetCurve(distRatio: F64) -> F64 {
+	let t = ClampF64(1.0 - distRatio, 0.0, 1.0)
+	anim.ApplyEasing(.QuadIn, t)
+}
+
+/// Evaluates smooth hit-flash scale bounce using `anim.ApplyEasing(.QuadOut, t)`.
+@NoGC
+pub fun HitScaleBounce(flashNorm: F64) -> F64 {
+	let t = ClampF64(flashNorm, 0.0, 1.0)
+	1.0 + 0.32 * anim.ApplyEasing(.QuadOut, t)
+}
+
+/// Evaluates level-up / nova ring radius curve using `anim.ApplyEasing(.CubicOut, t)`.
+@NoGC
+pub fun NovaRingRadius(progress: F64) -> F64 {
+	let t = ClampF64(progress, 0.0, 1.0)
+	14.0 + (PLAYER_NOVA_RADIUS - 14.0) * anim.ApplyEasing(.CubicOut, t)
+}
+
+/// Emits a particle into the fixed-size ring buffer without heap allocation.
+@NoGC
+pub fun EmitParticle(var st: ^GameState, x: F64, y: F64, vx: F64, vy: F64, maxLife: F64, size: F64, color: U32) {
+	let n = st.particles.Len()
+	if n <= 0 {
+		return
+	}
+	let idx = st.particleCursor % n
+	st.particleCursor = (idx + 1) % n
+	st.particles[idx] = Particle{
+		active: true
+		x: x
+		y: y
+		vx: vx
+		vy: vy
+		life: maxLife
+		maxLife: maxLife
+		size: size
+		color: color
+	}
+}
+
+/// Emits a small burst of spark particles.
+pub fun EmitBurst(var st: ^GameState, x: F64, y: F64, count: I64, speed: F64, color: U32) {
+	var i: I64 = 0
+	for i < count {
+		let angle = st.rng.RangeF64(0.0, 6.283185307179586)
+		let sp = speed * st.rng.RangeF64(0.45, 1.25)
+		let vx = math.Cos(angle) * sp
+		let vy = math.Sin(angle) * sp
+		EmitParticle(var st, x, y, vx, vy, st.rng.RangeF64(0.35, 0.85), st.rng.RangeF64(1.8, 3.8), color)
+		i += 1
+	}
+}
+
+/// Advances all particles in place and refreshes `activeParticles` count.
+@NoGC
+pub fun UpdateParticles(var st: ^GameState, dtSec: F64) {
+	var alive: I64 = 0
+	let n = st.particles.Len()
+	var i: I64 = 0
+	for i < n {
+		if st.particles[i].active {
+			var p = st.particles[i]
+			p.life = p.life - dtSec
+			if p.life <= 0.0 {
+				p.active = false
+				st.particles[i] = p
+			} else {
+				p.x = p.x + p.vx * dtSec
+				p.y = p.y + p.vy * dtSec
+				p.vx = p.vx * 0.96
+				p.vy = p.vy * 0.96
+				st.particles[i] = p
+				alive += 1
+			}
+		}
+		i += 1
+	}
+	st.activeParticles = alive
+}
+
+/// Emits a floating damage / XP number into the fixed ring buffer.
+@NoGC
+pub fun EmitFloatingText(var st: ^GameState, x: F64, y: F64, value: I64, color: U32) {
+	let n = st.floats.Len()
+	if n <= 0 {
+		return
+	}
+	let idx = st.floatCursor % n
+	st.floatCursor = (idx + 1) % n
+	st.floats[idx] = FloatingText{
+		active: true
+		x: x
+		y: y
+		vy: -32.0
+		life: 0.65
+		maxLife: 0.65
+		value: value
+		color: color
+	}
+}
+
+/// Advances floating damage/score numbers.
+@NoGC
+pub fun UpdateFloatingTexts(var st: ^GameState, dtSec: F64) {
+	let n = st.floats.Len()
+	var i: I64 = 0
+	for i < n {
+		if st.floats[i].active {
+			var ft = st.floats[i]
+			ft.life = ft.life - dtSec
+			if ft.life <= 0.0 {
+				ft.active = false
+			} else {
+				ft.y = ft.y + ft.vy * dtSec
+				ft.vy = ft.vy * 0.94
+			}
+			st.floats[i] = ft
+		}
+		i += 1
+	}
+}

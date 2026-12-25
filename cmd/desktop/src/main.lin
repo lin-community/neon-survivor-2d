@@ -1,0 +1,141 @@
+//! Thin native window bridge mapping `window@0.1.0` events to `input@0.1.2` events.
+//! Zero SDL dependency; testable headlessly via `window.Window.OpenMock`.
+
+import input
+import window
+
+pub const DEFAULT_W: I32 = 960 as I32
+pub const DEFAULT_H: I32 = 540 as I32
+
+pub fun MapKeyCode(code: window.KeyCode) -> ?I32 {
+	match code {
+		.A => .Some(input.KEY_A)
+		.D => .Some(input.KEY_D)
+		.W => .Some(input.KEY_W)
+		.S => .Some(input.KEY_S)
+		.Left => .Some(input.KEY_LEFT)
+		.Right => .Some(input.KEY_RIGHT)
+		.Up => .Some(input.KEY_UP)
+		.Down => .Some(input.KEY_DOWN)
+		.Space => .Some(input.KEY_SPACE)
+		.P => .Some(input.KEY_P)
+		.M => .Some(input.KEY_M)
+		.F => .Some(input.KEY_F)
+		.Escape => .Some(input.KEY_ESCAPE)
+		_ => .None
+	}
+}
+
+pub fun PumpWindowEvents(var win: window.Window, state: ^input.InputState) -> Bool ! String {
+	let events = match win.PollEvents() {
+		.Ok(evs) => evs
+		.Err(e) => return .Err("poll events failed: " + e.ToString())
+	}
+	var shouldQuit = false
+	var i: I64 = 0
+	for i < events.Len() {
+		match events[i] {
+			.CloseRequested => {
+				shouldQuit = true
+			}
+			.KeyDown{ key; repeat } => {
+				if !repeat {
+					match MapKeyCode(key) {
+						.Some(k) => {
+							if k == input.KEY_ESCAPE {
+								shouldQuit = true
+							} else {
+								state.Feed(.KeyDown(k))
+							}
+						}
+						.None => {}
+					}
+				}
+			}
+			.KeyUp{ key } => {
+				match MapKeyCode(key) {
+					.Some(k) => {
+						state.Feed(.KeyUp(k))
+					}
+					.None => {}
+				}
+			}
+			.MouseMove{ x; y } => {
+				state.Feed(.MouseMove(x, y))
+			}
+			.MouseDown{ button; x; y } => {
+				let btn: I32 = match button {
+					.Left => 0 as I32
+					.Right => 1 as I32
+					.Middle => 2 as I32
+					_ => 3 as I32
+				}
+				state.Feed(.MouseMove(x, y))
+				state.Feed(.MouseDown(btn))
+			}
+			.MouseUp{ button; x; y } => {
+				let btn: I32 = match button {
+					.Left => 0 as I32
+					.Right => 1 as I32
+					.Middle => 2 as I32
+					_ => 3 as I32
+				}
+				state.Feed(.MouseMove(x, y))
+				state.Feed(.MouseUp(btn))
+			}
+			_ => {}
+		}
+		i += 1
+	}
+	.Ok(shouldQuit)
+}
+
+pub fun Main() -> I64 {
+	let cfg = window.WindowConfig{
+		title: "Neon Survivor 2D (Lin 0.21.3)"
+		width: DEFAULT_W
+		height: DEFAULT_H
+		resizable: true
+		visible: true
+		vsync: true
+		highDpi: true
+	}
+	var win = match window.Window.Open(cfg) {
+		.Ok(w) => w
+		.Err(e) => {
+			Println("window open failed (try headless mode in CI): " + e.ToString())
+			return 1
+		}
+	}
+	defer {
+		win.Close()
+	}
+
+	let im = input.InputMap.New()
+	_ = im.BindKey("left", input.KEY_A)
+	_ = im.BindKey("right", input.KEY_D)
+	_ = im.BindKey("up", input.KEY_W)
+	_ = im.BindKey("down", input.KEY_S)
+	_ = im.BindKey("nova", input.KEY_SPACE)
+	let ist = input.InputState.New(im)
+
+	// Render a crisp MidnightDark neon frame via RGBA8888 PresentRgba
+	let frame = List[U32].WithCapacity(DEFAULT_W as I64 * DEFAULT_H as I64)
+	var i: I64 = 0
+	let total = DEFAULT_W as I64 * DEFAULT_H as I64
+	for i < total {
+		frame.Push(0x0B1220FFu32)
+		i += 1
+	}
+	_ = win.PresentRgbaU32(frame.AsSlice(), DEFAULT_W, DEFAULT_H)
+	_ = win.NativeHandle()
+	_ = win.ScaleFactor()
+	match PumpWindowEvents(var win, ist) {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("event loop error: " + e)
+			return 1
+		}
+	}
+	0
+}

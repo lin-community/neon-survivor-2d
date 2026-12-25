@@ -1,0 +1,351 @@
+//! ECS component definitions, GameState container, particle ring buffer, and FNV-1a HashState64.
+//! 100% pure Lin (zero FFI, zero clocks, zero IO).
+
+import ecs
+import pathfinding
+import physics2d
+import tilemap
+import vecmath
+
+pub struct Pos {
+	pub x: F64
+	pub y: F64
+}
+
+pub struct Vel {
+	pub vx: F64
+	pub vy: F64
+}
+
+pub struct Hp {
+	pub cur: F64
+	pub max: F64
+	pub flashTimer: F64
+}
+
+pub struct EnemyTag {
+	pub kind: I32 // 0 = normal swarm, 1 = elite
+	pub speed: F64
+	pub radius: F64
+	pub xpValue: I64
+}
+
+pub struct ProjTag {
+	pub owner: I32 // 0 = player, 1 = enemy
+	pub ttl: I64
+	pub damage: F64
+	pub radius: F64
+}
+
+pub struct GemTag {
+	pub value: I64
+	pub magnet: Bool
+	pub age: F64
+}
+
+pub struct Particle {
+	pub active: Bool
+	pub x: F64
+	pub y: F64
+	pub vx: F64
+	pub vy: F64
+	pub life: F64
+	pub maxLife: F64
+	pub size: F64
+	pub color: U32
+}
+
+pub struct FloatingText {
+	pub active: Bool
+	pub x: F64
+	pub y: F64
+	pub vy: F64
+	pub life: F64
+	pub maxLife: F64
+	pub value: I64
+	pub color: U32
+}
+
+pub struct AudioCue {
+	pub kind: I32 // 0=laser, 1=hit, 2=gem, 3=levelup, 4=nova
+	pub x: F64
+	pub y: F64
+}
+
+pub struct FrameTelemetry {
+	pub frameIndex: I64 = 0
+	pub activeEntities: I64 = 0
+	pub enemyCount: I64 = 0
+	pub projCount: I64 = 0
+	pub gemCount: I64 = 0
+	pub particleCount: I64 = 0
+	pub sleepingBodies: I64 = 0
+	pub totalPhysicsBodies: I64 = 0
+	pub wave: I64 = 1
+	pub score: I64 = 0
+	pub kills: I64 = 0
+	pub level: I64 = 1
+	pub xp: I64 = 0
+	pub xpNext: I64 = 20
+	pub hp: F64 = 100.0
+	pub hpMax: F64 = 100.0
+	pub flowRebuilds: I64 = 0
+	pub raycastHits: I64 = 0
+	pub lastFps: F64 = 60.0
+	pub lastStepMs: F64 = 0.0
+	pub p50Ms: F64 = 0.0
+	pub p99Ms: F64 = 0.0
+	pub stateHash: U64 = 0u64
+}
+
+pub struct SimSettings {
+	pub paused: Bool = false
+	pub muted: Bool = false
+	pub showFlow: Bool = false
+	pub stressMode: Bool = false
+	pub speedMult: F64 = 1.0
+}
+
+pub struct GameState {
+	pub world: ^ecs.World
+	pub posStore: ^ecs.Storage[Pos]
+	pub velStore: ^ecs.Storage[Vel]
+	pub hpStore: ^ecs.Storage[Hp]
+	pub enemyStore: ^ecs.Storage[EnemyTag]
+	pub projStore: ^ecs.Storage[ProjTag]
+	pub gemStore: ^ecs.Storage[GemTag]
+	pub cmdBuf: ecs.CommandBuffer
+	pub phys: ^physics2d.World2d
+	pub map: tilemap.TileMap
+	pub grid: pathfinding.GridMap
+	pub flow: pathfinding.FlowField
+	pub pathWs: pathfinding.PathWorkspace
+	pub spawnPoints: List[vecmath.Vec2]
+	pub rng: SplitMix64
+	pub settings: SimSettings
+	pub frameIndex: I64
+	pub playerEntity: ecs.Entity
+	pub playerX: F64
+	pub playerY: F64
+	pub playerVx: F64
+	pub playerVy: F64
+	pub playerAimX: F64
+	pub playerAimY: F64
+	pub playerHp: F64
+	pub playerHpMax: F64
+	pub playerXp: I64
+	pub playerXpNext: I64
+	pub playerLevel: I64
+	pub playerScore: I64
+	pub playerKills: I64
+	pub playerFlash: F64
+	pub playerFireCd: I64
+	pub playerNovaCd: I64
+	pub novaRingProgress: F64
+	pub wave: I64
+	pub waveBannerTimer: F64
+	pub lastPlayerTx: I32
+	pub lastPlayerTy: I32
+	pub flowRebuilds: I64
+	pub raycastHits: I64
+	pub nextPhysId: I64
+	pub wallBodyCount: I64
+	pub physIdByEntity: Map[I64, I64]
+	pub entityByPhysId: Map[I64, ecs.Entity]
+	pub particles: List[Particle]
+	pub particleCursor: I64
+	pub activeParticles: I64
+	pub floats: List[FloatingText]
+	pub floatCursor: I64
+	pub pendingAudio: List[AudioCue]
+	pub camX: F64
+	pub camY: F64
+	pub deadEnemies: List[ecs.Entity]
+	pub deadProjs: List[ecs.Entity]
+	pub deadGems: List[ecs.Entity]
+	pub sleepingCount: I64
+	pub stressSpawnedPeak: I64
+	// Zero-allocation flat spatial grid (64x64 tile cells) for O(1) projectile-enemy queries
+	pub cellHead: List[I32]
+	pub enemyNext: List[I32]
+	pub enemySlotEnt: List[ecs.Entity]
+}
+
+/// Allocates fixed-size particle and floating-text ring buffers (zero steady-state allocs).
+pub fun InitParticles(cap: I64) -> List[Particle] {
+	let out = List[Particle].WithCapacity(cap)
+	var i: I64 = 0
+	for i < cap {
+		out.Push(Particle{
+			active: false
+			x: 0.0
+			y: 0.0
+			vx: 0.0
+			vy: 0.0
+			life: 0.0
+			maxLife: 1.0
+			size: 2.0
+			color: COL_ACCENT_GLOW
+		})
+		i += 1
+	}
+	out
+}
+
+pub fun InitFloatingTexts(cap: I64) -> List[FloatingText] {
+	let out = List[FloatingText].WithCapacity(cap)
+	var i: I64 = 0
+	for i < cap {
+		out.Push(FloatingText{
+			active: false
+			x: 0.0
+			y: 0.0
+			vy: -28.0
+			life: 0.0
+			maxLife: 0.6
+			value: 0
+			color: COL_TEXT_PRIMARY
+		})
+		i += 1
+	}
+	out
+}
+
+pub fun InitCellHead(nCells: I64) -> List[I32] {
+	let out = List[I32].WithCapacity(nCells)
+	var i: I64 = 0
+	for i < nCells {
+		out.Push(-1 as I32)
+		i += 1
+	}
+	out
+}
+
+pub fun InitEnemyNext(cap: I64) -> List[I32] {
+	let out = List[I32].WithCapacity(cap)
+	var i: I64 = 0
+	for i < cap {
+		out.Push(-1 as I32)
+		i += 1
+	}
+	out
+}
+
+pub fun InitEnemySlotEnt(cap: I64) -> List[ecs.Entity] {
+	let out = List[ecs.Entity].WithCapacity(cap)
+	var i: I64 = 0
+	for i < cap {
+		out.Push(ecs.Entity.Null())
+		i += 1
+	}
+	out
+}
+
+/// Registers a physics body id mapping for an ECS entity id.
+pub fun EntityKey(e: ecs.Entity) -> I64 {
+	((e.gen as I64) << 32) | (e.id as I64)
+}
+
+/// Returns total active entities (player + enemies + projectiles + gems + active particles).
+@NoGC
+pub fun ActiveEntityCount(st: ^GameState) -> I64 {
+	1 + st.enemyStore.Len() + st.projStore.Len() + st.gemStore.Len() + st.activeParticles
+}
+
+/// Computes deterministic FNV-1a 64-bit hash over simulation state.
+/// Quantizes floats via `round(v * 1024)` so Native and WASM match bit-for-bit.
+pub fun HashState64(st: ^GameState) -> U64 {
+	var h = FNV_OFFSET
+	h = HashMixI64(h, st.frameIndex)
+	h = HashMixU64(h, st.rng.state)
+	h = HashMixI64(h, Quantize(st.playerX, 1024.0))
+	h = HashMixI64(h, Quantize(st.playerY, 1024.0))
+	h = HashMixI64(h, Quantize(st.playerHp, 1024.0))
+	h = HashMixI64(h, st.playerXp)
+	h = HashMixI64(h, st.playerLevel)
+	h = HashMixI64(h, st.playerScore)
+	h = HashMixI64(h, st.playerKills)
+	h = HashMixI64(h, st.wave)
+	h = HashMixI64(h, st.flowRebuilds)
+	h = HashMixI64(h, st.raycastHits)
+	h = HashMixI64(h, st.sleepingCount)
+
+	// Aggregate enemies in deterministic entity-id order (order-independent xor/sum mix)
+	let eCount = st.enemyStore.Len()
+	h = HashMixI64(h, eCount)
+	var eSumX: I64 = 0
+	var eSumY: I64 = 0
+	var eSumHp: I64 = 0
+	var i: I64 = 0
+	for i < eCount {
+		let ent = st.enemyStore.EntityAt(i)
+		match st.posStore.Get(ent) {
+			.Some(p) => {
+				eSumX = eSumX + Quantize(p.x, 64.0)
+				eSumY = eSumY + Quantize(p.y, 64.0)
+			}
+			.None => {}
+		}
+		match st.hpStore.Get(ent) {
+			.Some(hp) => {
+				eSumHp = eSumHp + Quantize(hp.cur, 64.0)
+			}
+			.None => {}
+		}
+		i += 1
+	}
+	h = HashMixI64(h, eSumX)
+	h = HashMixI64(h, eSumY)
+	h = HashMixI64(h, eSumHp)
+
+	// Aggregate projectiles
+	let pCount = st.projStore.Len()
+	h = HashMixI64(h, pCount)
+	var pSumX: I64 = 0
+	var pSumY: I64 = 0
+	i = 0
+	for i < pCount {
+		let ent = st.projStore.EntityAt(i)
+		match st.posStore.Get(ent) {
+			.Some(p) => {
+				pSumX = pSumX + Quantize(p.x, 64.0)
+				pSumY = pSumY + Quantize(p.y, 64.0)
+			}
+			.None => {}
+		}
+		i += 1
+	}
+	h = HashMixI64(h, pSumX)
+	h = HashMixI64(h, pSumY)
+
+	// Aggregate gems
+	let gCount = st.gemStore.Len()
+	h = HashMixI64(h, gCount)
+	h = HashMixI64(h, st.activeParticles)
+	h
+}
+
+/// Captures read-only telemetry snapshot for GUI/HUD and headless metrics.
+pub fun SnapshotTelemetry(st: ^GameState, hash: U64) -> FrameTelemetry {
+	FrameTelemetry{
+		frameIndex: st.frameIndex
+		activeEntities: ActiveEntityCount(st)
+		enemyCount: st.enemyStore.Len()
+		projCount: st.projStore.Len()
+		gemCount: st.gemStore.Len()
+		particleCount: st.activeParticles
+		sleepingBodies: st.sleepingCount
+		totalPhysicsBodies: st.phys.BodyCount()
+		wave: st.wave
+		score: st.playerScore
+		kills: st.playerKills
+		level: st.playerLevel
+		xp: st.playerXp
+		xpNext: st.playerXpNext
+		hp: st.playerHp
+		hpMax: st.playerHpMax
+		flowRebuilds: st.flowRebuilds
+		raycastHits: st.raycastHits
+		stateHash: hash
+	}
+}

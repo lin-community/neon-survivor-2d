@@ -1,0 +1,218 @@
+//! Zero-steady-state-allocation CJK+ASCII HUD text rasterization via `font` + `text`.
+//! Uses `font.RasterWorkspace` + `font.RasterizeGlyphInto` + `text.GlyphAtlas` (threaded targets).
+
+@file:When(BuildTarget.HAS_THREADS)
+
+import draw2d
+import font
+import text
+
+pub struct HudTextRenderer {
+	pub ttfFont: font.Font
+	pub atlas: text.GlyphAtlas
+	pub ws: font.RasterWorkspace
+	pub covBuf: List[U8]
+	pub scratch: List[U8]
+	pub ascentRatio: F64
+	pub warmedGlyphs: I64
+	pub nonzeroCjkPixels: I64
+}
+
+@NoGC
+fun RoundHalfAway(v: F64) -> I64 {
+	if v >= 0.0 {
+		(v + 0.5) as I64
+	} else {
+		(v - 0.5) as I64
+	}
+}
+
+@NoGC
+fun NextUtf8Cp(bytes: Slice[U8], pos: I64) -> struct(U32, I64) {
+	let n = bytes.Len()
+	if pos >= n {
+		return .(0u32, n)
+	}
+	let b0 = bytes[pos] as U32
+	if b0 < 0x80u32 {
+		return .(b0, pos + 1)
+	}
+	if (b0 & 0xE0u32) == 0xC0u32 && pos + 1 < n {
+		let b1 = bytes[pos + 1] as U32
+		return .(((b0 & 0x1Fu32) << 6u32) | (b1 & 0x3Fu32), pos + 2)
+	}
+	if (b0 & 0xF0u32) == 0xE0u32 && pos + 2 < n {
+		let b1 = bytes[pos + 1] as U32
+		let b2 = bytes[pos + 2] as U32
+		return .(((b0 & 0x0Fu32) << 12u32) | ((b1 & 0x3Fu32) << 6u32) | (b2 & 0x3Fu32), pos + 3)
+	}
+	if (b0 & 0xF8u32) == 0xF0u32 && pos + 3 < n {
+		let b1 = bytes[pos + 1] as U32
+		let b2 = bytes[pos + 2] as U32
+		let b3 = bytes[pos + 3] as U32
+		let cp = ((b0 & 0x07u32) << 18u32) | ((b1 & 0x3Fu32) << 12u32) | ((b2 & 0x3Fu32) << 6u32) | (b3 & 0x3Fu32)
+		return .(cp, pos + 4)
+	}
+	.(0x3Fu32, pos + 1)
+}
+
+pub fun NewHudTextRenderer(ttfBytes: Slice[U8]) -> HudTextRenderer ! String {
+	let buf = List[U8].WithCapacity(ttfBytes.Len())
+	var bi: I64 = 0
+	for bi < ttfBytes.Len() {
+		buf.Push(ttfBytes[bi])
+		bi += 1
+	}
+	let parsed = match font.Font.Parse(buf, font.FontOptions{}) {
+		.Ok(f) => f
+		.Err(e) => return .Err("font parse failed: " + e.ToString())
+	}
+	let fonts: List[font.Font] = [parsed]
+	let opts = text.GlyphAtlasOptions{
+		widthPx: 512
+		heightPx: 512
+		paddingPx: 2
+		emPx: 16.0
+		evictOnFull: true
+	}
+	let atlas = match text.GlyphAtlas.New(fonts, opts) {
+		.Ok(a) => a
+		.Err(e) => return .Err("glyph atlas init failed: " + e.ToString())
+	}
+	var ws = font.RasterWorkspace.WithCapacity(256, 64)
+	var covBuf = List[U8].WithCapacity(2048)
+
+	var warmed: I64 = 0
+	var nzCjk: I64 = 0
+	let cjkSamples: List[U32] = [
+		0x9713u32, 0x8679u32, 0x5E78u32, 0x5B58u32, 0x8005u32, 0x6CE2u32, 0x6B21u32, 0x751Fu32,
+		0x547Du32, 0x7ECFu32, 0x9A8Cu32, 0x7B49u32, 0x7EA7u32, 0x5206u32, 0x6570u32, 0x5B9Eu32,
+		0x4F53u32, 0x4F11u32, 0x7720u32, 0x6D41u32, 0x573Au32, 0x5F39u32, 0x5E55u32, 0x6682u32,
+		0x505Cu32, 0x9759u32, 0x97F3u32, 0x6027u32, 0x80FDu32, 0x5E27u32
+	]
+	var ci: I64 = 0
+	for ci < cjkSamples.Len() {
+		let gid = parsed.GlyphId(cjkSamples[ci])
+		if gid != 0u32 {
+			match parsed.RasterizeGlyphInto(gid, 16.0, var ws, var covBuf) {
+				.Ok(bm) => {
+					var pxSum: I64 = 0
+					var k: I64 = 0
+					for k < covBuf.Len() {
+						if covBuf[k] > 0u8 {
+							pxSum += 1
+						}
+						k += 1
+					}
+					if bm.width > 0 && bm.height > 0 && pxSum > 0 {
+						nzCjk += pxSum
+						warmed += 1
+					}
+				}
+				.Err(_) => {}
+			}
+			var a = atlas
+			_ = a.GetOrInsert(0, gid, 16.0)
+		}
+		ci += 1
+	}
+
+	var ac: U32 = 32u32
+	for ac <= 126u32 {
+		let gid = parsed.GlyphId(ac)
+		if gid != 0u32 {
+			var a = atlas
+			_ = a.GetOrInsert(0, gid, 16.0)
+			warmed += 1
+		}
+		ac += 1u32
+	}
+
+	let upem = parsed.UnitsPerEm()
+	let ascentRatio = if upem > 0 {
+		parsed.Ascent() as F64 / upem as F64
+	} else {
+		0.85
+	}
+	.Ok(HudTextRenderer{
+		ttfFont: parsed
+		atlas: atlas
+		ws: ws
+		covBuf: covBuf
+		scratch: List[U8].WithCapacity(128)
+		ascentRatio: ascentRatio
+		warmedGlyphs: warmed
+		nonzeroCjkPixels: nzCjk
+	})
+}
+
+/// Renders UTF-8 `bytes` onto `canvas` at `(x, y)` directly from `GlyphAtlas` (zero allocs on cache hit).
+pub fun DrawHudTextBytes(
+	var tr: HudTextRenderer,
+	var canvas: draw2d.CanvasRgba,
+	x: I64,
+	y: I64,
+	bytes: Slice[U8],
+	emPx: F64,
+	color: U32
+) {
+	let n = bytes.Len()
+	if n == 0 {
+		return
+	}
+	let atlasPx = tr.atlas.Pixels()
+	let atlasW = tr.atlas.WidthPx()
+	let atlasH = tr.atlas.HeightPx()
+	let atlasLen = atlasPx.Len()
+	if atlasW <= 0 || atlasH <= 0 || atlasLen < atlasW * atlasH {
+		return
+	}
+	let baselineY = y + RoundHalfAway(tr.ascentRatio * emPx)
+	let fnt = tr.ttfFont
+	var atlas = tr.atlas
+	var pos: I64 = 0
+	var penX = x
+	for pos < n {
+		let pair = NextUtf8Cp(bytes, pos)
+		let cp = pair.0
+		pos = pair.1
+		if cp == 0x0Du32 {
+			continue
+		}
+		let effCp = if cp == 0x09u32 { 0x20u32 } else { cp }
+		let gid = fnt.GlyphId(effCp)
+		match atlas.GetOrInsert(0, gid, emPx) {
+			.Some(e) => {
+				if e.w > 0 && e.h > 0 && e.x >= 0 && e.y >= 0 && e.x + e.w <= atlasW && e.y + e.h <= atlasH {
+					let start = e.y * atlasW + e.x
+					let maxNeeded = (e.h - 1) * atlasW + e.w
+					if start >= 0 && start + maxNeeded <= atlasLen {
+						let sub = atlasPx[start..atlasLen]
+						canvas.BlitAlphaMaskStride(penX + e.left, baselineY - e.top, sub, e.w, e.h, atlasW, color)
+					}
+				}
+				penX += if e.advancePx > 0 {
+					e.advancePx
+				} else {
+					RoundHalfAway(emPx * 0.5)
+				}
+			}
+			.None => {
+				penX += RoundHalfAway(emPx * 0.5)
+			}
+		}
+	}
+}
+
+/// Renders UTF-8 `msg` onto `canvas` at `(x, y)` using the cached `GlyphAtlas`.
+pub fun DrawHudText(
+	var tr: HudTextRenderer,
+	var canvas: draw2d.CanvasRgba,
+	x: I64,
+	y: I64,
+	msg: String,
+	emPx: F64,
+	color: U32
+) {
+	DrawHudTextBytes(var tr, var canvas, x, y, msg.Bytes(), emPx, color)
+}

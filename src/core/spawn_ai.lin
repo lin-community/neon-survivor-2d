@@ -1,0 +1,588 @@
+//! Wave spawning, FlowField steering, projectile Raycast2dHit & QueryAabb, XP gem sleeping.
+//! Pure Lin: zero FFI, zero clocks, zero IO.
+
+import core.math
+import ecs
+import physics2d
+import vecmath
+
+/// Spawns one enemy at a ring spawn point and mirrors its body into `physics2d.World2d`.
+pub fun SpawnEnemy(var st: ^GameState, x: F64, y: F64, isElite: Bool) -> Bool {
+	if st.enemyStore.Len() >= MAX_ENEMIES {
+		return false
+	}
+	let ent = match st.world.Spawn() {
+		.Ok(e) => e
+		.Err(_) => return false
+	}
+	let safePos = ClampToWalkable(st, x, y, ENEMY_RADIUS)
+	let radius = if isElite {
+		ENEMY_RADIUS * 1.35
+	} else {
+		ENEMY_RADIUS
+	}
+	let speed = if isElite {
+		72.0
+	} else {
+		st.rng.RangeF64(54.0, 96.0)
+	}
+	let hp = if isElite {
+		48.0
+	} else {
+		14.0 + st.wave as F64 * 2.0
+	}
+	let xpVal = if isElite { 8 } else { 2 }
+
+	_ = st.posStore.Insert(ent, Pos{ x: safePos.x; y: safePos.y })
+	_ = st.velStore.Insert(ent, Vel{ vx: 0.0; vy: 0.0 })
+	_ = st.hpStore.Insert(ent, Hp{ cur: hp; max: hp; flashTimer: 0.0 })
+	_ = st.enemyStore.Insert(ent, EnemyTag{
+		kind: if isElite { 1 as I32 } else { 0 as I32 }
+		speed: speed
+		radius: radius
+		xpValue: xpVal
+	})
+
+	let pid = st.nextPhysId
+	st.nextPhysId += 1
+	st.physIdByEntity.Set(EntityKey(ent), pid)
+	st.entityByPhysId.Set(pid, ent)
+	_ = st.phys.AddBody(physics2d.Body{
+		entity: pid
+		pos: safePos
+		vel: vecmath.Vec2.Zero()
+		shape: .Circle{ radius: radius }
+		mass: if isElite { 2.5 } else { 1.0 }
+		restitution: 0.05
+		friction: 0.1
+		isStatic: false
+		sleeping: false
+	})
+	true
+}
+
+/// Spawns one projectile along `(dx, dy)` using fast raycast checks during flight.
+pub fun SpawnProjectile(var st: ^GameState, x: F64, y: F64, dx: F64, dy: F64, owner: I32) -> Bool {
+	if st.projStore.Len() >= MAX_PROJECTILES {
+		return false
+	}
+	let lenSq = dx * dx + dy * dy
+	if lenSq <= 1e-8 {
+		return false
+	}
+	let invLen = 1.0 / math.Sqrt(lenSq)
+	let nx = dx * invLen
+	let ny = dy * invLen
+	let ent = match st.world.Spawn() {
+		.Ok(e) => e
+		.Err(_) => return false
+	}
+	let spd = if owner == 0 { PROJ_SPEED } else { 240.0 }
+	_ = st.posStore.Insert(ent, Pos{ x: x; y: y })
+	_ = st.velStore.Insert(ent, Vel{ vx: nx * spd; vy: ny * spd })
+	_ = st.projStore.Insert(ent, ProjTag{
+		owner: owner
+		ttl: PROJ_TTL_FRAMES
+		damage: if owner == 0 { 16.0 } else { 8.0 }
+		radius: if owner == 0 { 4.0 } else { 5.0 }
+	})
+	true
+}
+
+/// Spawns an XP gem with low velocity so settled gems enter `physics2d` `Body.sleeping`.
+pub fun SpawnGem(var st: ^GameState, x: F64, y: F64, value: I64) -> Bool {
+	if st.gemStore.Len() >= MAX_GEMS {
+		return false
+	}
+	let ent = match st.world.Spawn() {
+		.Ok(e) => e
+		.Err(_) => return false
+	}
+	let safePos = ClampToWalkable(st, x, y, GEM_RADIUS)
+	_ = st.posStore.Insert(ent, Pos{ x: safePos.x; y: safePos.y })
+	_ = st.velStore.Insert(ent, Vel{ vx: 0.0; vy: 0.0 })
+	_ = st.gemStore.Insert(ent, GemTag{ value: value; magnet: false; age: 0.0 })
+
+	let pid = st.nextPhysId
+	st.nextPhysId += 1
+	st.physIdByEntity.Set(EntityKey(ent), pid)
+	st.entityByPhysId.Set(pid, ent)
+	_ = st.phys.AddBody(physics2d.Body{
+		entity: pid
+		pos: safePos
+		vel: vecmath.Vec2.Zero()
+		shape: .Circle{ radius: GEM_RADIUS }
+		mass: 0.5
+		restitution: 0.0
+		friction: 0.8
+		isStatic: false
+		sleeping: true // starts settled; woken when magnetized or pushed
+	})
+	true
+}
+
+/// Drives deterministic wave spawning; in `stressMode` ramps cleanly past 1,000+ active entities.
+pub fun UpdateSpawner(var st: ^GameState) {
+	st.wave = 1 + st.frameIndex / 150
+	if st.frameIndex > 0 && st.frameIndex % 150 == 0 {
+		st.waveBannerTimer = 1.6
+	}
+	let nSpawns = st.spawnPoints.Len()
+	if nSpawns <= 0 {
+		return
+	}
+
+	var targetEnemies: I64 = 48 + st.wave * 32
+	if st.settings.stressMode {
+		if st.frameIndex < 120 {
+			targetEnemies = 120 + st.frameIndex * 280 / 120
+		} else if st.frameIndex < 300 {
+			targetEnemies = 400 + (st.frameIndex - 120) * 250 / 180
+		} else {
+			targetEnemies = STRESS_TARGET_ENEMIES
+		}
+	}
+	if targetEnemies > MAX_ENEMIES {
+		targetEnemies = MAX_ENEMIES
+	}
+
+	var spawnedThisTick: I64 = 0
+	let maxPerTick: I64 = if st.settings.stressMode { 16 } else { 6 }
+	for st.enemyStore.Len() < targetEnemies && spawnedThisTick < maxPerTick {
+		let sp = st.spawnPoints[st.rng.NextIndex(nSpawns)]
+		let ox = st.rng.RangeF64(-120.0, 120.0)
+		let oy = st.rng.RangeF64(-120.0, 120.0)
+		let isElite = st.enemyStore.Len() % 24 == 0 && st.frameIndex > 45
+		if SpawnEnemy(var st, sp.x + ox, sp.y + oy, isElite) {
+			spawnedThisTick += 1
+		} else {
+			break
+		}
+	}
+
+	// In stressMode, keep XP gems & particle bursts dense so frames 300-599 sustain 1,000+ entities.
+	if st.settings.stressMode {
+		let gemTarget: I64 = if st.frameIndex >= 220 {
+			STRESS_TARGET_GEMS
+		} else {
+			st.frameIndex * STRESS_TARGET_GEMS / 220
+		}
+		var gAdded: I64 = 0
+		for st.gemStore.Len() < gemTarget && gAdded < 6 {
+			let gx = st.playerX + st.rng.RangeF64(-420.0, 420.0)
+			let gy = st.playerY + st.rng.RangeF64(-240.0, 240.0)
+			if SpawnGem(var st, gx, gy, 2) {
+				gAdded += 1
+			} else {
+				break
+			}
+		}
+		// Maintain lively neon ring particles around the arena
+		if st.activeParticles < STRESS_TARGET_PARTICLES {
+			let angle = st.rng.RangeF64(0.0, 6.283185307179586)
+			let dist = st.rng.RangeF64(40.0, 280.0)
+			EmitBurst(
+				var st,
+				st.playerX + math.Cos(angle) * dist,
+				st.playerY + math.Sin(angle) * dist,
+				8,
+				85.0,
+				if (st.frameIndex & 1) == 0 {
+					COL_ACCENT_GLOW
+				} else {
+					COL_ENEMY_MAGENTA
+				}
+			)
+		}
+		// Emit dense barrage of player projectiles to showcase Raycast2dHit & QueryAabb
+		if st.projStore.Len() < STRESS_TARGET_PROJECTILES {
+			var k: I64 = 0
+			for k < 6 {
+				let a = st.frameIndex as F64 * 0.13 + k as F64 * 1.0471975511965976
+				_ = SpawnProjectile(var st, st.playerX, st.playerY, math.Cos(a), math.Sin(a), 0)
+				k += 1
+			}
+		}
+	}
+}
+
+/// Triggers AoE pulse nova using `physics2d.World2d.QueryAabb`.
+pub fun TriggerPulseNova(var st: ^GameState) {
+	if st.playerNovaCd > 0 {
+		return
+	}
+	st.playerNovaCd = PLAYER_NOVA_COOLDOWN
+	st.novaRingProgress = 0.01
+	st.pendingAudio.Push(AudioCue{ kind: 4 as I32; x: st.playerX; y: st.playerY })
+	EmitBurst(var st, st.playerX, st.playerY, 20, 220.0, COL_PRIMARY_CYAN)
+
+	let r = PLAYER_NOVA_RADIUS
+	let region = vecmath.Aabb2.New(
+		vecmath.Vec2.New(st.playerX - r, st.playerY - r),
+		vecmath.Vec2.New(st.playerX + r, st.playerY + r)
+	)
+	let hits = st.phys.QueryAabb(region)
+	// Map hit physics ids back to knockback/damage on enemies
+	var hi: I64 = 0
+	for hi < hits.Len() {
+		let pid = hits[hi]
+		if pid < 1000000 {
+			match st.phys.Body(pid) {
+				.Some(b) => {
+					if !b.isStatic && !b.sleeping {
+						let dx = b.pos.x - st.playerX
+						let dy = b.pos.y - st.playerY
+						let d2 = dx * dx + dy * dy
+						if d2 > 1e-4 && d2 <= r * r {
+							let inv = 1.0 / math.Sqrt(d2)
+							var nb = b
+							nb.vel = vecmath.Vec2.New(dx * inv * 260.0, dy * inv * 260.0)
+							_ = st.phys.SetBody(nb)
+						}
+					}
+				}
+				.None => {}
+			}
+		}
+		hi += 1
+	}
+}
+
+/// Rebuilds the zero-alloc 64x64 flat tile spatial index over all active enemies.
+/// Uses preallocated `cellHead` (4096) and `enemyNext`/`enemySlotEnt` buffers (0 allocs/frame).
+@NoGC
+pub fun RebuildEnemyGrid(var st: ^GameState) {
+	let nCells = MAP_TILES_W * MAP_TILES_H
+	var ci: I64 = 0
+	for ci < nCells {
+		st.cellHead[ci] = -1 as I32
+		ci += 1
+	}
+	let n = st.enemyStore.Len()
+	let cap = st.enemyNext.Len()
+	let count = if n < cap { n } else { cap }
+	var i: I64 = 0
+	for i < count {
+		let ent = st.enemyStore.EntityAt(i)
+		st.enemySlotEnt[i] = ent
+		match st.posStore.Get(ent) {
+			.Some(p) => {
+				let tx = ClampTileCoord((p.x / 32.0) as I32, MAP_TILES_W as I32) as I64
+				let ty = ClampTileCoord((p.y / 32.0) as I32, MAP_TILES_H as I32) as I64
+				let cell = ty * MAP_TILES_W + tx
+				st.enemyNext[i] = st.cellHead[cell]
+				st.cellHead[cell] = i as I32
+			}
+			.None => {
+				st.enemyNext[i] = -1 as I32
+			}
+		}
+		i += 1
+	}
+}
+
+/// Updates enemies via `FlowField.DirectionAt` steering & updates zero-alloc spatial grid.
+pub fun UpdateEnemies(var st: ^GameState, dtSec: F64) {
+	let n = st.enemyStore.Len()
+	let ts = TILE_SIZE as F64
+	var i: I64 = 0
+	for i < n {
+		let ent = st.enemyStore.EntityAt(i)
+		let tag = st.enemyStore.ValueAt(i)
+		match st.posStore.Get(ent) {
+			.Some(pos) => {
+				let tx = ClampTileCoord((pos.x / ts) as I32, MAP_TILES_W as I32)
+				let ty = ClampTileCoord((pos.y / ts) as I32, MAP_TILES_H as I32)
+				var dx = st.playerX - pos.x
+				var dy = st.playerY - pos.y
+				if st.flow.IsReachable(tx, ty) {
+					let fd = st.flow.DirectionAt(tx, ty)
+					if fd.x != 0 || fd.y != 0 {
+						dx = fd.x as F64
+						dy = fd.y as F64
+					}
+				}
+				let d2 = dx * dx + dy * dy
+				var vx = 0.0
+				var vy = 0.0
+				if d2 > 1e-6 {
+					let inv = 1.0 / math.Sqrt(d2)
+					vx = dx * inv * tag.speed
+					vy = dy * inv * tag.speed
+				}
+				let nextPos = ClampToWalkable(st, pos.x + vx * dtSec, pos.y + vy * dtSec, tag.radius)
+				_ = st.posStore.Insert(ent, Pos{ x: nextPos.x; y: nextPos.y })
+				_ = st.velStore.Insert(ent, Vel{ vx: vx; vy: vy })
+				// Damage player on close contact
+				let pdx = nextPos.x - st.playerX
+				let pdy = nextPos.y - st.playerY
+				let hitR = tag.radius + PLAYER_RADIUS
+				if pdx * pdx + pdy * pdy < hitR * hitR && st.playerFlash <= 0.0 {
+					if !st.settings.stressMode {
+						st.playerHp = ClampF64(st.playerHp - 4.0, 0.0, st.playerHpMax)
+					}
+					st.playerFlash = 1.0
+				}
+			}
+			.None => {}
+		}
+		match st.hpStore.Get(ent) {
+			.Some(hp) => {
+				if hp.flashTimer > 0.0 {
+					var nh = hp
+					nh.flashTimer = ClampF64(nh.flashTimer - dtSec * 5.0, 0.0, 1.0)
+					_ = st.hpStore.Insert(ent, nh)
+				}
+			}
+			.None => {}
+		}
+		i += 1
+	}
+	RebuildEnemyGrid(var st)
+}
+
+/// Advances projectiles using high-speed `physics2d.World2d.Raycast` anti-tunneling.
+pub fun UpdateProjectiles(var st: ^GameState, dtSec: F64) {
+	st.deadProjs.Clear()
+	let n = st.projStore.Len()
+	var i: I64 = 0
+	for i < n {
+		let ent = st.projStore.EntityAt(i)
+		var tag = st.projStore.ValueAt(i)
+		tag.ttl -= 1
+		if tag.ttl <= 0 {
+			st.deadProjs.Push(ent)
+		} else {
+			_ = st.projStore.Insert(ent, tag)
+			match st.posStore.Get(ent) {
+				.Some(pos) => {
+					match st.velStore.Get(ent) {
+						.Some(vel) => {
+							let stepX = vel.vx * dtSec
+							let stepY = vel.vy * dtSec
+							let stepDist = math.Sqrt(stepX * stepX + stepY * stepY)
+							var hitWall = false
+							if stepDist > 0.01 {
+								let origin = vecmath.Vec2.New(pos.x, pos.y)
+								let dir = vecmath.Vec2.New(stepX, stepY)
+								match st.phys.Raycast(origin, dir, stepDist) {
+									.Some(hit) => {
+										st.raycastHits += 1
+										if hit.entity >= 1000000 {
+											hitWall = true
+											EmitBurst(var st, hit.point.x, hit.point.y, 2, 70.0, COL_ACCENT_GLOW)
+										}
+									}
+									.None => {}
+								}
+							}
+							let nx = pos.x + stepX
+							let ny = pos.y + stepY
+							if hitWall || nx < 32.0 || ny < 32.0 || nx > WORLD_W - 32.0 || ny > WORLD_H - 32.0 {
+								st.deadProjs.Push(ent)
+							} else {
+								_ = st.posStore.Insert(ent, Pos{ x: nx; y: ny })
+							}
+						}
+						.None => {}
+					}
+				}
+				.None => {}
+			}
+		}
+		i += 1
+	}
+
+	// Resolve hits against enemies via zero-alloc 3x3 tile spatial grid lookup (0 allocs/frame)
+	st.deadEnemies.Clear()
+	let pCount = st.projStore.Len()
+	if pCount > 0 && st.enemyStore.Len() > 0 {
+		var pi: I64 = 0
+		for pi < pCount {
+			let pent = st.projStore.EntityAt(pi)
+			let ptag = st.projStore.ValueAt(pi)
+			if ptag.owner == 0 {
+				match st.posStore.Get(pent) {
+					.Some(pp) => {
+						let r = ptag.radius + ENEMY_RADIUS + 4.0
+						let r2 = r * r
+						let baseTx = ClampTileCoord((pp.x / 32.0) as I32, MAP_TILES_W as I32) as I64
+						let baseTy = ClampTileCoord((pp.y / 32.0) as I32, MAP_TILES_H as I32) as I64
+						var hitAny = false
+						var dyTile: I64 = -1
+						for dyTile <= 1 && !hitAny {
+							let cy = baseTy + dyTile
+							if cy >= 0 && cy < MAP_TILES_H {
+								var dxTile: I64 = -1
+								for dxTile <= 1 && !hitAny {
+									let cx = baseTx + dxTile
+									if cx >= 0 && cx < MAP_TILES_W {
+										var slot = st.cellHead[cy * MAP_TILES_W + cx] as I64
+										for slot >= 0 && !hitAny {
+											let eent = st.enemySlotEnt[slot]
+											if st.enemyStore.Has(eent) {
+												match st.posStore.Get(eent) {
+													.Some(ep) => {
+														let dx = pp.x - ep.x
+														let dy = pp.y - ep.y
+														if dx * dx + dy * dy <= r2 {
+															hitAny = true
+															st.deadProjs.Push(pent)
+															match st.hpStore.Get(eent) {
+																.Some(hp) => {
+																	var nh = hp
+																	nh.cur = nh.cur - ptag.damage
+																	nh.flashTimer = 1.0
+																	if nh.cur <= 0.0 {
+																		st.deadEnemies.Push(eent)
+																		st.playerKills += 1
+																		st.playerScore += 10
+																		EmitFloatingText(var st, ep.x, ep.y - 8.0, 16, COL_WARN)
+																		EmitBurst(var st, ep.x, ep.y, 4, 110.0, COL_ENEMY_MAGENTA)
+																		_ = SpawnGem(var st, ep.x, ep.y, 2)
+																		st.pendingAudio.Push(AudioCue{ kind: 1 as I32; x: ep.x; y: ep.y })
+																	} else {
+																		_ = st.hpStore.Insert(eent, nh)
+																	}
+																}
+																.None => {}
+															}
+														}
+													}
+													.None => {}
+												}
+											}
+											slot = st.enemyNext[slot] as I64
+										}
+									}
+									dxTile += 1
+								}
+							}
+							dyTile += 1
+						}
+					}
+					.None => {}
+				}
+			}
+			pi += 1
+		}
+	}
+
+	var k: I64 = 0
+	for k < st.deadProjs.Len() {
+		let ent = st.deadProjs[k]
+		if st.world.IsAlive(ent) {
+			_ = st.world.Despawn(ent)
+		}
+		k += 1
+	}
+	k = 0
+	for k < st.deadEnemies.Len() {
+		let ent = st.deadEnemies[k]
+		if st.world.IsAlive(ent) {
+			let key = EntityKey(ent)
+			match st.physIdByEntity.Get(key) {
+				.Some(pid) => {
+					_ = st.phys.RemoveBody(pid)
+					_ = st.physIdByEntity.Delete(key)
+					_ = st.entityByPhysId.Delete(pid)
+				}
+				.None => {}
+			}
+			_ = st.world.Despawn(ent)
+		}
+		k += 1
+	}
+}
+
+/// Updates XP gems (magnetic attraction eased by `anim.ApplyEasing`; settled gems sleep in `physics2d`).
+pub fun UpdateGems(var st: ^GameState, dtSec: F64) {
+	st.deadGems.Clear()
+	var sleeping: I64 = 0
+	let n = st.gemStore.Len()
+	var i: I64 = 0
+	for i < n {
+		let ent = st.gemStore.EntityAt(i)
+		var g = st.gemStore.ValueAt(i)
+		g.age = g.age + dtSec
+		match st.posStore.Get(ent) {
+			.Some(pos) => {
+				let dx = st.playerX - pos.x
+				let dy = st.playerY - pos.y
+				let d2 = dx * dx + dy * dy
+				if d2 <= 22.0 * 22.0 {
+					st.deadGems.Push(ent)
+					st.playerXp += g.value
+					st.playerScore += g.value * 5
+					st.pendingAudio.Push(AudioCue{ kind: 2 as I32; x: pos.x; y: pos.y })
+					if st.playerXp >= st.playerXpNext {
+						st.playerXp = st.playerXp - st.playerXpNext
+						st.playerLevel += 1
+						st.playerXpNext = 20 + st.playerLevel * 12
+						st.playerHp = ClampF64(st.playerHp + 12.0, 0.0, st.playerHpMax)
+						st.pendingAudio.Push(AudioCue{ kind: 3 as I32; x: st.playerX; y: st.playerY })
+						EmitBurst(var st, st.playerX, st.playerY, 16, 180.0, COL_XP_VIOLET)
+					}
+				} else if d2 <= PLAYER_PICKUP_RADIUS * PLAYER_PICKUP_RADIUS {
+					g.magnet = true
+					let d = math.Sqrt(d2)
+					let speed = 110.0 + 260.0 * GemMagnetCurve(d / PLAYER_PICKUP_RADIUS)
+					let nx = pos.x + dx / d * speed * dtSec
+					let ny = pos.y + dy / d * speed * dtSec
+					_ = st.posStore.Insert(ent, Pos{ x: nx; y: ny })
+					_ = st.gemStore.Insert(ent, g)
+					match st.physIdByEntity.Get(EntityKey(ent)) {
+						.Some(pid) => {
+							match st.phys.Body(pid) {
+								.Some(b) => {
+									var nb = b
+									nb.pos = vecmath.Vec2.New(nx, ny)
+									nb.sleeping = false
+									_ = st.phys.SetBody(nb)
+								}
+								.None => {}
+							}
+						}
+						.None => {}
+					}
+				} else {
+					_ = st.gemStore.Insert(ent, g)
+					match st.physIdByEntity.Get(EntityKey(ent)) {
+						.Some(pid) => {
+							match st.phys.Body(pid) {
+								.Some(b) => {
+									if b.sleeping {
+										sleeping += 1
+									}
+								}
+								.None => {}
+							}
+						}
+						.None => {}
+					}
+				}
+			}
+			.None => {}
+		}
+		i += 1
+	}
+
+	var k: I64 = 0
+	for k < st.deadGems.Len() {
+		let ent = st.deadGems[k]
+		if st.world.IsAlive(ent) {
+			let key = EntityKey(ent)
+			match st.physIdByEntity.Get(key) {
+				.Some(pid) => {
+					_ = st.phys.RemoveBody(pid)
+					_ = st.physIdByEntity.Delete(key)
+					_ = st.entityByPhysId.Delete(pid)
+				}
+				.None => {}
+			}
+			_ = st.world.Despawn(ent)
+		}
+		k += 1
+	}
+	st.sleepingCount = sleeping
+}

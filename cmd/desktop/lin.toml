@@ -1,0 +1,11 @@
+[package]
+name = "neon-survivor-2d-desktop"
+version = "0.1.0"
+lin = ">=0.21.3"
+entry = "src"
+description = "Native zero-SDL desktop window runner for neon-survivor-2d using window@0.1.0."
+license = "Apache-2.0"
+
+[dependencies]
+"lin-community/window" = ">=0.1.0"
+"lin-community/input" = ">=0.1.2"

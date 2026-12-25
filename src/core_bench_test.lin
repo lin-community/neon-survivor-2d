@@ -1,0 +1,65 @@
+//! Benchmarks for `neon-survivor-2d` (run serially when machine is idle; NOT during parallel builds).
+
+@file:When(BuildTarget.IS_TEST)
+
+import gui
+import src.core
+import std.testing
+
+fun MakeBenchEngine(stress: Bool) -> ^core.GameEngine {
+	match core.GameEngine.New(core.STRESS_SEED, ARENA_MAP_JSON, HUD_FONT_TTF, stress) {
+		.Ok(e) => e
+		.Err(msg) => panic ("bench engine init failed: " + msg)
+	}
+}
+
+@Bench
+fun BenchStep1000Entities(b: ^testing.Bench) {
+	let eng = MakeBenchEngine(true)
+	var i: I64 = 0
+	for i < 320 {
+		eng.Step()
+		i += 1
+	}
+	b.Iter(() => {
+		eng.Step()
+		b.Keep(eng.StateHash())
+	})
+}
+
+@Bench
+fun BenchRender960x540(b: ^testing.Bench) {
+	let eng = MakeBenchEngine(true)
+	var i: I64 = 0
+	for i < 180 {
+		eng.Step()
+		i += 1
+	}
+	let idle = gui.GuiInput.New()
+	b.Iter(() => {
+		eng.Render(idle)
+		b.Keep(eng.renderer.canvas.GetPixel(480, 270))
+	})
+}
+
+@Bench
+fun BenchFlowFieldRebuild(b: ^testing.Bench) {
+	let eng = MakeBenchEngine(false)
+	var step: I64 = 1
+	b.Iter(() => {
+		eng.state.frameIndex = eng.state.frameIndex + core.FLOW_REBUILD_INTERVAL
+		core.MaybeRebuildFlow(var eng.state)
+		b.Keep(eng.state.flowRebuilds)
+	})
+}
+
+@Bench
+fun BenchHashState64(b: ^testing.Bench) {
+	let eng = MakeBenchEngine(true)
+	var i: I64 = 0
+	for i < 240 {
+		eng.Step()
+		i += 1
+	}
+	b.Iter(() => { b.Keep(eng.StateHash()) })
+}

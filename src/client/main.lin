@@ -1,0 +1,150 @@
+//! WASM (`wasm32-none`) client export bridge for `neon-survivor-2d`.
+//! Follows `showcase/arena/src/client/main.lin` linear memory export pattern.
+@file:Unsafe
+
+import gui
+import input
+import std.alloc
+import src.core
+import src
+
+const W: I64 = 960
+const H: I64 = 540
+const RGBA_BYTES: I64 = 960 * 540 * 4
+const AUDIO_CAP: I64 = 735 * 2
+
+internal struct Client {
+	internal engine: ^core.GameEngine
+	internal rgbaOut: *U8
+	internal audioOut: *F32
+	internal audioLen: I32 = 0
+}
+
+// SAFETY: `wasm32-none` executes single-threaded; exported host entrypoints access `active` sequentially.
+unsafe var active: ?^Client = .None
+
+@Export("Init")
+pub fun Init(stressMode: I32) -> I32 {
+	let stress = stressMode != 0
+	let eng = match core.GameEngine.New(core.STRESS_SEED, src.ARENA_MAP_JSON, src.HUD_FONT_TTF, stress) {
+		.Ok(e) => e
+		.Err(_) => return 0
+	}
+	active = .Some(box Client{
+		engine: eng
+		rgbaOut: alloc.Alloc[U8](RGBA_BYTES)
+		audioOut: alloc.Alloc[F32](AUDIO_CAP)
+		audioLen: 0
+	})
+	1
+}
+
+@Export("Reset")
+pub fun Reset(stressMode: I32) -> I32 {
+	Init(stressMode)
+}
+
+@Export("RgbaPtr")
+pub fun RgbaPtr() -> I32 {
+	if let .Some(c) = active {
+		return c.rgbaOut as I32
+	}
+	0
+}
+
+@Export("AudioPtr")
+pub fun AudioPtr() -> I32 {
+	if let .Some(c) = active {
+		return c.audioOut as I32
+	}
+	0
+}
+
+@Export("AudioLen")
+pub fun AudioLen() -> I32 {
+	if let .Some(c) = active {
+		return c.audioLen
+	}
+	0
+}
+
+@Export("SetKey")
+pub fun SetKey(keyCode: I32, down: I32) {
+	if let .Some(c) = active {
+		if down != 0 {
+			c.engine.FeedInput(.KeyDown(keyCode))
+		} else {
+			c.engine.FeedInput(.KeyUp(keyCode))
+		}
+	}
+}
+
+@Export("Tick")
+pub fun Tick() {
+	if let .Some(c) = active {
+		c.engine.Step()
+		let n = c.engine.lastAudio.Len()
+		let cap = if n < AUDIO_CAP { n } else { AUDIO_CAP }
+		var i: I64 = 0
+		for i < cap {
+			c.audioOut[i] = c.engine.lastAudio[i]
+			i += 1
+		}
+		c.audioLen = cap as I32
+	}
+}
+
+@Export("Render")
+pub fun Render() {
+	if let .Some(c) = active {
+		c.engine.Render(gui.GuiInput.New())
+		let px = c.engine.Pixels()
+		let total = W * H
+		var i: I64 = 0
+		for i < total {
+			let v = px[i]
+			let off = i * 4
+			c.rgbaOut[off] = ((v >> 24u32) & 0xFFu32) as U8
+			c.rgbaOut[off + 1] = ((v >> 16u32) & 0xFFu32) as U8
+			c.rgbaOut[off + 2] = ((v >> 8u32) & 0xFFu32) as U8
+			c.rgbaOut[off + 3] = (v & 0xFFu32) as U8
+			i += 1
+		}
+	}
+}
+
+@Export("StateHashLo")
+pub fun StateHashLo() -> I32 {
+	if let .Some(c) = active {
+		return (c.engine.StateHash() & 0xFFFFFFFFu64) as I32
+	}
+	0
+}
+
+@Export("StateHashHi")
+pub fun StateHashHi() -> I32 {
+	if let .Some(c) = active {
+		return ((c.engine.StateHash() >> 32u64) & 0xFFFFFFFFu64) as I32
+	}
+	0
+}
+
+@Export("EntityCount")
+pub fun EntityCount() -> I32 {
+	if let .Some(c) = active {
+		return c.engine.EntityCount() as I32
+	}
+	0
+}
+
+@Export("FrameIndex")
+pub fun FrameIndex() -> I32 {
+	if let .Some(c) = active {
+		return c.engine.state.frameIndex as I32
+	}
+	0
+}
+
+pub fun Main() -> I64 {
+	0
+}

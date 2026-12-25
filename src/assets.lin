@@ -1,0 +1,10 @@
+//! Embedded offline assets (zero network downloads).
+//! Loaded via `@Embed` at compile time:
+//! - `assets/arena_64x64.json` (orthogonal Tiled JSON, <= 24 KB)
+//! - `assets/hud_subset.ttf` (self-authored Apache-2.0 TrueType subset, <= 180 KB)
+
+@Embed("assets/arena_64x64.json")
+pub const ARENA_MAP_JSON: String
+
+@Embed("assets/hud_subset.ttf")
+pub const HUD_FONT_TTF: Slice[U8]

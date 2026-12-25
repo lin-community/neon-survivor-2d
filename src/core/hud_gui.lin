@@ -1,0 +1,589 @@
+//! Immediate-mode `gui@0.2.1` MidnightDark telemetry overlay panel.
+//! Pure Lin: renders into a reusable `gui.SoftwareSurface` and composites via `draw2d.BlitRgbaBuffer`.
+
+import core.math
+import draw2d
+import gui
+
+pub struct HudGuiPanel {
+	pub ctx: gui.UiContext
+	pub surf: gui.SoftwareSurface
+	pub theme: gui.Theme
+	pub fmtBuf: List[U8]
+	pub clipStack: List[draw2d.ClipRect]
+}
+
+@NoGC
+fun ResetFmt(var buf: List[U8]) {
+	buf.Clear()
+}
+
+fun FmtFinish(buf: List[U8]) -> String {
+	String.FromBytes(buf.AsSlice())
+}
+
+@NoGC
+fun RoundHalfAwayI64(v: F64) -> I64 {
+	if v >= 0.0 {
+		(v + 0.5) as I64
+	} else {
+		(v - 0.5) as I64
+	}
+}
+
+@NoGC
+fun RectToPanelClip(r: gui.Rect, ox: I64, oy: I64) -> draw2d.ClipRect {
+	let x0 = math.Floor(r.x) as I64
+	let y0 = math.Floor(r.y) as I64
+	let x1 = math.Ceil(r.x + r.width) as I64
+	let y1 = math.Ceil(r.y + r.height) as I64
+	if x1 <= x0 || y1 <= y0 {
+		return draw2d.ClipRect.New(0, 0, 0, 0)
+	}
+	draw2d.ClipRect.New(ox + x0, oy + y0, x1 - x0, y1 - y0)
+}
+
+fun DrawRectMaybeBlend(var canvas: draw2d.CanvasRgba, x: I64, y: I64, w: I64, h: I64, packed: U32, alpha: U8) {
+	if w <= 0 || h <= 0 || alpha == 0u8 {
+		return
+	}
+	if alpha == 255u8 {
+		canvas.FillRect(x, y, w, h, packed)
+	} else {
+		canvas.BlendRect(x, y, w, h, packed)
+	}
+}
+
+/// Constructs the `MidnightDark` theme matching Spec 21b §2.1 Design Tokens.
+pub fun MidnightDarkTheme() -> gui.Theme {
+	gui.Theme{
+		background: gui.Color.FromU32(COL_BG_DEEP)
+		surface: gui.Color.FromU32(COL_SURFACE_PANEL)
+		surfaceAlt: gui.Color.Rgb(22u8, 32u8, 51u8)
+		panelHeader: gui.Color.Rgb(22u8, 32u8, 51u8)
+		border: gui.Color.FromU32(COL_BORDER)
+		borderFocused: gui.Color.FromU32(COL_PRIMARY_CYAN)
+		text: gui.Color.FromU32(COL_TEXT_PRIMARY)
+		textMuted: gui.Color.FromU32(COL_TEXT_MUTED)
+		accent: gui.Color.FromU32(COL_PRIMARY_CYAN)
+		accentHover: gui.Color.FromU32(COL_ACCENT_GLOW)
+		accentActive: gui.Color.Rgb(14u8, 165u8, 233u8)
+		accentText: gui.Color.FromU32(COL_BG_DEEP)
+		controlBg: gui.Color.Rgb(30u8, 41u8, 59u8)
+		controlHover: gui.Color.Rgb(51u8, 65u8, 85u8)
+		controlActive: gui.Color.Rgb(15u8, 23u8, 42u8)
+		inputBg: gui.Color.FromU32(COL_BG_DEEP)
+		selectionBg: gui.Color.Rgba(56u8, 189u8, 248u8, 96u8)
+		success: gui.Color.FromU32(COL_SUCCESS)
+		warning: gui.Color.FromU32(COL_WARN)
+		danger: gui.Color.FromU32(COL_DANGER)
+		spacing: 6.0
+		padding: 8.0
+		cornerRadius: 10.0
+		borderWidth: 1.0
+		fontScale: 1
+		itemHeight: 20.0
+		scrollbarWidth: 6.0
+	}
+}
+
+pub fun NewHudGuiPanel() -> HudGuiPanel {
+	let theme = MidnightDarkTheme()
+	let ctx = gui.UiContext.WithTheme(PANEL_W as F64, PANEL_H as F64, theme)
+	let surf = gui.SoftwareSurface.NewFilled(PANEL_W, PANEL_H, gui.Color.Transparent())
+	HudGuiPanel{
+		ctx: ctx
+		surf: surf
+		theme: theme
+		fmtBuf: List[U8].WithCapacity(128)
+		clipStack: List[draw2d.ClipRect].WithCapacity(8)
+	}
+}
+
+fun DrawPanelTextBytes(var canvas: draw2d.CanvasRgba, x: I64, y: I64, bytes: Slice[U8], color: U32, scale: I64) {
+	if scale <= 0 || bytes.Len() == 0 {
+		return
+	}
+	let advX = draw2d.FONT_5X7_ADVANCE_X * scale
+	let advY = draw2d.FONT_5X7_ADVANCE_Y * scale
+	var cx = x
+	var cy = y
+	let n = bytes.Len()
+	var i: I64 = 0
+	for i < n {
+		let b = bytes[i]
+		if b == 10u8 {
+			cx = x
+			cy += advY
+		} else if b != 13u8 {
+			canvas.DrawChar(cx, cy, b, color, scale)
+			cx += advX
+		}
+		i += 1
+	}
+}
+
+fun DrawCheckboxFast(
+	var canvas: draw2d.CanvasRgba,
+	theme: gui.Theme,
+	x: I64,
+	y: I64,
+	label: String,
+	checked: Bool,
+	hovered: Bool,
+	scale: I64
+) {
+	let boxSize = 16.0
+	let gap = 8.0
+	let h = if theme.itemHeight > boxSize + 4.0 {
+		theme.itemHeight
+	} else {
+		boxSize + 4.0
+	}
+	let boxX = x as F64
+	let boxY = y as F64 + (h - boxSize) * 0.5
+	let fillCol = if checked {
+		if hovered {
+			theme.accentHover.ToU32()
+		} else {
+			theme.accent.ToU32()
+		}
+	} else {
+		if hovered {
+			theme.controlHover.ToU32()
+		} else {
+			theme.inputBg.ToU32()
+		}
+	}
+	let borderCol = theme.border.ToU32()
+	canvas.FillRoundedRectAA(boxX, boxY, boxSize, boxSize, 3.0, fillCol)
+	let bx0 = math.Floor(boxX) as I64
+	let by0 = math.Floor(boxY) as I64
+	let bx1 = math.Ceil(boxX + boxSize) as I64
+	let by1 = math.Ceil(boxY + boxSize) as I64
+	canvas.DrawRect(bx0, by0, bx1 - bx0, by1 - by0, borderCol)
+	if checked {
+		let ac = theme.accentText.ToU32()
+		canvas.DrawLineAA(boxX + 3.0, boxY + boxSize * 0.52, boxX + boxSize * 0.42, boxY + boxSize - 3.5, 2.0, ac)
+		canvas.DrawLineAA(boxX + boxSize * 0.42, boxY + boxSize - 3.5, boxX + boxSize - 3.0, boxY + 3.5, 2.0, ac)
+	}
+	let tx = RoundHalfAwayI64(boxX + boxSize + gap)
+	let ty = y + RoundHalfAwayI64((h - (7 * scale) as F64) * 0.5)
+	canvas.DrawText(tx, ty, label, theme.text.ToU32(), scale)
+}
+
+fun FormatTelemetryLine(var buf: List[U8], lineIdx: I64, tel: FrameTelemetry) {
+	ResetFmt(var buf)
+	if lineIdx == 0 {
+		let fpsInt = Quantize(tel.lastFps, 1.0)
+		AppendStrBytes(var buf, "FPS: ")
+		AppendI64Bytes(var buf, fpsInt)
+		AppendStrBytes(var buf, "  FRAME: ")
+		AppendI64Bytes(var buf, tel.frameIndex)
+	} else if lineIdx == 1 {
+		AppendStrBytes(var buf, "ENTITIES: ")
+		AppendI64Bytes(var buf, tel.activeEntities)
+	} else if lineIdx == 2 {
+		AppendStrBytes(var buf, "ENM:")
+		AppendI64Bytes(var buf, tel.enemyCount)
+		AppendStrBytes(var buf, " PRJ:")
+		AppendI64Bytes(var buf, tel.projCount)
+		AppendStrBytes(var buf, " GEM:")
+		AppendI64Bytes(var buf, tel.gemCount)
+	} else if lineIdx == 3 {
+		let sleepPct = if tel.gemCount > 0 {
+			tel.sleepingBodies * 100 / tel.gemCount
+		} else {
+			0
+		}
+		AppendStrBytes(var buf, "SLEEP:")
+		AppendI64Bytes(var buf, tel.sleepingBodies)
+		AppendStrBytes(var buf, " (")
+		AppendI64Bytes(var buf, sleepPct)
+		AppendStrBytes(var buf, "%)")
+	} else if lineIdx == 4 {
+		AppendStrBytes(var buf, "FLOW:")
+		AppendI64Bytes(var buf, tel.flowRebuilds)
+		AppendStrBytes(var buf, " RAY:")
+		AppendI64Bytes(var buf, tel.raycastHits)
+	} else {
+		AppendStrBytes(var buf, "WAVE:")
+		AppendI64Bytes(var buf, tel.wave)
+		AppendStrBytes(var buf, " LV:")
+		AppendI64Bytes(var buf, tel.level)
+		AppendStrBytes(var buf, " SC:")
+		AppendI64Bytes(var buf, tel.score)
+	}
+}
+
+fun RenderTelemetryPanelFast(
+	var panel: HudGuiPanel,
+	var canvas: draw2d.CanvasRgba,
+	tel: FrameTelemetry,
+	settings: SimSettings,
+	guiInput: gui.GuiInput
+) {
+	let theme = panel.theme
+	let scale: I64 = if theme.fontScale > 0 {
+		theme.fontScale
+	} else {
+		1
+	}
+	let textH = (7 * scale) as F64
+	let lineH = (8 * scale) as F64
+	let pad = theme.padding
+	let spacing = theme.spacing
+	let outerH = (PANEL_H - 4) as F64
+	let headerH = if textH + 12.0 > 24.0 {
+		textH + 12.0
+	} else {
+		24.0
+	}
+	let savedClip = canvas.Clip()
+	let panelBounds = savedClip.Intersect(draw2d.ClipRect.New(PANEL_X, PANEL_Y, PANEL_W, PANEL_H))
+	canvas.SetClip(panelBounds)
+
+	let ox = PANEL_X as F64
+	let oy = PANEL_Y as F64
+	canvas.BlendRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, COL_SURFACE_PANEL)
+	canvas.FillRoundedRectAA(ox, oy, PANEL_W as F64, outerH, theme.cornerRadius, theme.surface.ToU32())
+	let headerHi = math.Ceil(headerH) as I64
+	canvas.FillRect(PANEL_X, PANEL_Y, PANEL_W, headerHi, theme.panelHeader.ToU32())
+	canvas.DrawLineAA(ox, oy + headerH, ox + PANEL_W as F64, oy + headerH, 1.0, theme.border.ToU32())
+	let titleY = PANEL_Y + RoundHalfAwayI64(if (headerH - textH) * 0.5 > 2.0 {
+		(headerH - textH) * 0.5
+	} else {
+		2.0
+	})
+	canvas.DrawText(PANEL_X + RoundHalfAwayI64(pad), titleY, "TELEMETRY // 60HZ", theme.text.ToU32(), scale)
+	canvas.DrawRect(PANEL_X, PANEL_Y, PANEL_W, math.Ceil(outerH) as I64, theme.border.ToU32())
+
+	let bodyClip = panelBounds.Intersect(draw2d.ClipRect.New(PANEL_X, PANEL_Y + math.Floor(headerH) as I64, PANEL_W, math.Ceil(outerH - headerH) as I64))
+	canvas.SetClip(bodyClip)
+
+	let x0 = PANEL_X + RoundHalfAwayI64(pad)
+	let availW = PANEL_W as F64 - pad * 2.0
+	var cy = headerH + pad
+	let fpsColor = if tel.lastFps >= 58.0 {
+		COL_SUCCESS
+	} else if tel.lastFps >= 40.0 {
+		COL_WARN
+	} else {
+		COL_DANGER
+	}
+	let textCol = theme.text.ToU32()
+	let mutedCol = theme.textMuted.ToU32()
+
+	var li: I64 = 0
+	for li < 6 {
+		FormatTelemetryLine(var panel.fmtBuf, li, tel)
+		let col = if li == 0 {
+			fpsColor
+		} else if li == 1 || li == 5 {
+			textCol
+		} else {
+			mutedCol
+		}
+		DrawPanelTextBytes(
+			var canvas,
+			x0,
+			PANEL_Y + RoundHalfAwayI64(cy + (lineH - textH) * 0.5),
+			panel.fmtBuf.AsSlice(),
+			col,
+			scale
+		)
+		cy = cy + lineH + spacing
+		li += 1
+	}
+
+	// Separator
+	let sepMidY = oy + cy + 2.5
+	canvas.DrawLineAA(ox + pad, sepMidY, ox + pad + availW, sepMidY, 1.0, theme.border.ToU32())
+	cy = cy + 5.0 + spacing
+
+	let mx = guiInput.mousePos.x
+	let my = guiInput.mousePos.y
+	let chkH = if theme.itemHeight > 20.0 {
+		theme.itemHeight
+	} else {
+		20.0
+	}
+	let h0 = mx >= pad && mx < pad + 82.0 && my >= cy && my < cy + chkH
+	DrawCheckboxFast(var canvas, theme, x0, PANEL_Y + RoundHalfAwayI64(cy), "PAUSE [P]", settings.paused, h0, scale)
+	cy = cy + chkH + spacing
+	let h1 = mx >= pad && mx < pad + 82.0 && my >= cy && my < cy + chkH
+	DrawCheckboxFast(var canvas, theme, x0, PANEL_Y + RoundHalfAwayI64(cy), "MUTE  [M]", settings.muted, h1, scale)
+	cy = cy + chkH + spacing
+	let h2 = mx >= pad && mx < pad + 88.0 && my >= cy && my < cy + chkH
+	DrawCheckboxFast(var canvas, theme, x0, PANEL_Y + RoundHalfAwayI64(cy), "FLOW  [F3]", settings.showFlow, h2, scale)
+	cy = cy + chkH + spacing
+
+	// ProgressBarLabeled("HP")
+	let hpRatio = if tel.hpMax > 0.0 {
+		ClampF64(tel.hp / tel.hpMax, 0.0, 1.0)
+	} else {
+		0.0
+	}
+	let barH = if textH + 8.0 > 18.0 {
+		textH + 8.0
+	} else {
+		18.0
+	}
+	let bx = ox + pad
+	let by = oy + cy
+	canvas.FillRoundedRectAA(bx, by, availW, barH, theme.cornerRadius, theme.controlBg.ToU32())
+	let fillW = availW * hpRatio
+	if fillW > 0.0 {
+		canvas.FillRoundedRectAA(bx, by, fillW, barH, theme.cornerRadius, theme.accent.ToU32())
+	}
+	canvas.DrawRect(
+		math.Floor(bx) as I64,
+		math.Floor(by) as I64,
+		math.Ceil(availW) as I64,
+		math.Ceil(barH) as I64,
+		theme.border.ToU32()
+	)
+	let hpW = ((2 * draw2d.FONT_5X7_ADVANCE_X - 1) * scale) as F64
+	let hpTx = RoundHalfAwayI64(bx + (availW - hpW) * 0.5)
+	let hpTy = RoundHalfAwayI64(by + (barH - textH) * 0.5)
+	canvas.DrawText(hpTx, hpTy, "HP", textCol, scale)
+
+	canvas.SetClip(savedClip)
+	canvas.DrawRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, COL_BORDER)
+	canvas.HLine(PANEL_X + 1, PANEL_Y, PANEL_W - 2, COL_PRIMARY_CYAN)
+}
+
+/// Renders the live telemetry overlay panel directly onto `canvas` at `(PANEL_X, PANEL_Y)`.
+/// Uses the zero-allocation theme-driven renderer on non-interactive frames and delegates
+/// interactive mouse/keyboard input to `gui.UiContext`.
+pub fun RenderTelemetryPanel(
+	var panel: HudGuiPanel,
+	var canvas: draw2d.CanvasRgba,
+	tel: FrameTelemetry,
+	var settings: SimSettings,
+	guiInput: gui.GuiInput
+) {
+	let hasInteraction = guiInput.mousePressed || guiInput.mouseReleased || guiInput.mouseDown ||
+		guiInput.keysPressed.Len() > 0 || guiInput.textInput.Len() > 0
+	if !hasInteraction {
+		RenderTelemetryPanelFast(var panel, var canvas, tel, settings, guiInput)
+		return
+	}
+
+	panel.ctx.BeginFrameWithTheme(guiInput, panel.theme)
+	panel.ctx.BeginPanel("TELEMETRY // 60HZ", (PANEL_H - 4) as F64)
+
+	let fpsColor = if tel.lastFps >= 58.0 {
+		gui.Color.FromU32(COL_SUCCESS)
+	} else if tel.lastFps >= 40.0 {
+		gui.Color.FromU32(COL_WARN)
+	} else {
+		gui.Color.FromU32(COL_DANGER)
+	}
+	FormatTelemetryLine(var panel.fmtBuf, 0, tel)
+	_ = panel.ctx.LabelColored(FmtFinish(panel.fmtBuf), fpsColor)
+	FormatTelemetryLine(var panel.fmtBuf, 1, tel)
+	_ = panel.ctx.Label(FmtFinish(panel.fmtBuf))
+	FormatTelemetryLine(var panel.fmtBuf, 2, tel)
+	_ = panel.ctx.MutedLabel(FmtFinish(panel.fmtBuf))
+	FormatTelemetryLine(var panel.fmtBuf, 3, tel)
+	_ = panel.ctx.MutedLabel(FmtFinish(panel.fmtBuf))
+	FormatTelemetryLine(var panel.fmtBuf, 4, tel)
+	_ = panel.ctx.MutedLabel(FmtFinish(panel.fmtBuf))
+	FormatTelemetryLine(var panel.fmtBuf, 5, tel)
+	_ = panel.ctx.Label(FmtFinish(panel.fmtBuf))
+
+	_ = panel.ctx.Separator()
+
+	settings.paused = panel.ctx.Checkbox("PAUSE [P]", settings.paused)
+	settings.muted = panel.ctx.Checkbox("MUTE  [M]", settings.muted)
+	settings.showFlow = panel.ctx.Checkbox("FLOW  [F3]", settings.showFlow)
+
+	let hpRatio = if tel.hpMax > 0.0 {
+		tel.hp / tel.hpMax
+	} else {
+		0.0
+	}
+	_ = panel.ctx.ProgressBarLabeled(ClampF64(hpRatio, 0.0, 1.0), "HP")
+	_ = panel.ctx.EndPanel()
+
+	let dl = panel.ctx.EndFrame()
+	let savedClip = canvas.Clip()
+	let panelBounds = savedClip.Intersect(draw2d.ClipRect.New(PANEL_X, PANEL_Y, PANEL_W, PANEL_H))
+	canvas.SetClip(panelBounds)
+	canvas.BlendRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, COL_SURFACE_PANEL)
+
+	panel.clipStack.Clear()
+	var curClip = panelBounds
+	let ox = PANEL_X as F64
+	let oy = PANEL_Y as F64
+	let cmdCount = dl.Len()
+	var ci: I64 = 0
+	for ci < cmdCount {
+		match dl.Get(ci) {
+			.Some(cmd) => {
+				match cmd {
+					.FillRect{ rect; color } => {
+						if color.a > 0u8 && !rect.IsEmpty() {
+							let x0 = math.Floor(rect.x) as I64
+							let y0 = math.Floor(rect.y) as I64
+							let x1 = math.Ceil(rect.x + rect.width) as I64
+							let y1 = math.Ceil(rect.y + rect.height) as I64
+							DrawRectMaybeBlend(
+								var canvas,
+								PANEL_X + x0,
+								PANEL_Y + y0,
+								x1 - x0,
+								y1 - y0,
+								color.ToU32(),
+								color.a
+							)
+						}
+					}
+					.StrokeRect{ rect; color; thickness } => {
+						if color.a > 0u8 && thickness > 0.0 && !rect.IsEmpty() {
+							let maxHalf = if rect.width < rect.height {
+								rect.width * 0.5
+							} else {
+								rect.height * 0.5
+							}
+							let t = if thickness < maxHalf {
+								thickness
+							} else {
+								maxHalf
+							}
+							if t > 0.0 {
+								let packed = color.ToU32()
+								let rx0 = math.Floor(rect.x) as I64
+								let ry0 = math.Floor(rect.y) as I64
+								let rx1 = math.Ceil(rect.x + rect.width) as I64
+								let ry1 = math.Ceil(rect.y + rect.height) as I64
+								let topEnd = math.Ceil(rect.y + t) as I64
+								let botStart = math.Floor(rect.y + rect.height - t) as I64
+								let leftEnd = math.Ceil(rect.x + t) as I64
+								let rightStart = math.Floor(rect.x + rect.width - t) as I64
+								DrawRectMaybeBlend(
+									var canvas,
+									PANEL_X + rx0,
+									PANEL_Y + ry0,
+									rx1 - rx0,
+									topEnd - ry0,
+									packed,
+									color.a
+								)
+								DrawRectMaybeBlend(
+									var canvas,
+									PANEL_X + rx0,
+									PANEL_Y + botStart,
+									rx1 - rx0,
+									ry1 - botStart,
+									packed,
+									color.a
+								)
+								if botStart > topEnd {
+									DrawRectMaybeBlend(
+										var canvas,
+										PANEL_X + rx0,
+										PANEL_Y + topEnd,
+										leftEnd - rx0,
+										botStart - topEnd,
+										packed,
+										color.a
+									)
+									DrawRectMaybeBlend(
+										var canvas,
+										PANEL_X + rightStart,
+										PANEL_Y + topEnd,
+										rx1 - rightStart,
+										botStart - topEnd,
+										packed,
+										color.a
+									)
+								}
+							}
+						}
+					}
+					.FillRoundedRect{ rect; radius; color } => {
+						if color.a > 0u8 && !rect.IsEmpty() {
+							let maxR = if rect.width < rect.height {
+								rect.width * 0.5
+							} else {
+								rect.height * 0.5
+							}
+							let r = ClampF64(radius, 0.0, maxR)
+							if r <= 0.0 {
+								let x0 = math.Floor(rect.x) as I64
+								let y0 = math.Floor(rect.y) as I64
+								let x1 = math.Ceil(rect.x + rect.width) as I64
+								let y1 = math.Ceil(rect.y + rect.height) as I64
+								DrawRectMaybeBlend(
+									var canvas,
+									PANEL_X + x0,
+									PANEL_Y + y0,
+									x1 - x0,
+									y1 - y0,
+									color.ToU32(),
+									color.a
+								)
+							} else {
+								canvas.FillRoundedRectAA(
+									ox + rect.x,
+									oy + rect.y,
+									rect.width,
+									rect.height,
+									r,
+									color.ToU32()
+								)
+							}
+						}
+					}
+					.Line{ start; end; color; thickness } => {
+						if color.a > 0u8 && thickness > 0.0 {
+							canvas.DrawLineAA(
+								ox + start.x,
+								oy + start.y,
+								ox + end.x,
+								oy + end.y,
+								thickness,
+								color.ToU32()
+							)
+						}
+					}
+					.Text{ pos; text; color; scale } => {
+						if color.a > 0u8 && scale > 0 && text.Len() > 0 {
+							canvas.DrawText(
+								PANEL_X + RoundHalfAwayI64(pos.x),
+								PANEL_Y + RoundHalfAwayI64(pos.y),
+								text,
+								color.ToU32(),
+								scale
+							)
+						}
+					}
+					.PushClip{ rect } => {
+						panel.clipStack.Push(curClip)
+						let nextClip = curClip.Intersect(RectToPanelClip(rect, PANEL_X, PANEL_Y))
+						curClip = nextClip
+						canvas.SetClip(curClip)
+					}
+					.PopClip => {
+						match panel.clipStack.Pop() {
+							.Some(prev) => {
+								curClip = prev
+								canvas.SetClip(curClip)
+							}
+							.None => {}
+						}
+					}
+				}
+			}
+			.None => {}
+		}
+		ci += 1
+	}
+
+	canvas.SetClip(savedClip)
+	// Crisp 1px MidnightDark accent border
+	canvas.DrawRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, COL_BORDER)
+	canvas.HLine(PANEL_X + 1, PANEL_Y, PANEL_W - 2, COL_PRIMARY_CYAN)
+}

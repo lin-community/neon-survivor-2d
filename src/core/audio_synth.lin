@@ -1,0 +1,182 @@
+//! Procedural audio synthesis fed into `audio_mixer.Mixer` (44,100 Hz stereo, 735 frames/tick, soft clip).
+//! Zero external audio files, zero OS sound-card dependencies.
+
+import audio
+import audio_mixer
+import core.math
+
+pub struct SynthBank {
+	pub mixer: audio_mixer.Mixer
+	pub laserBuf: audio.AudioBuffer
+	pub hitBuf: audio.AudioBuffer
+	pub gemBuf: audio.AudioBuffer
+	pub levelBuf: audio.AudioBuffer
+	pub novaBuf: audio.AudioBuffer
+	pub lastPcm: List[F32]
+}
+
+fun SynthLaser() -> audio.AudioBuffer ! String {
+	let frames: I64 = 2400
+	let samples = List[F64].WithCapacity(frames)
+	var i: I64 = 0
+	var phase = 0.0
+	for i < frames {
+		let t = i as F64 / frames as F64
+		let freq = 980.0 - 620.0 * t
+		phase = phase + 6.283185307179586 * freq / AUDIO_SAMPLE_RATE as F64
+		let env = (1.0 - t) * (1.0 - t)
+		let sq = if math.Sin(phase) >= 0.0 { 0.35 } else { -0.35 }
+		samples.Push((math.Sin(phase) * 0.65 + sq) * env * 0.25)
+		i += 1
+	}
+	match audio.NewBuffer(AUDIO_SAMPLE_RATE, 1, samples) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err("laser buf: " + e.ToString())
+	}
+}
+
+fun SynthHit() -> audio.AudioBuffer ! String {
+	let frames: I64 = 1800
+	let samples = List[F64].WithCapacity(frames)
+	var rng = SplitMix64.New(0xA010_0002u64)
+	var i: I64 = 0
+	for i < frames {
+		let t = i as F64 / frames as F64
+		let env = (1.0 - t) * (1.0 - t)
+		let noise = rng.RangeF64(-1.0, 1.0) * 0.45
+		let thud = math.Sin(6.283185307179586 * (180.0 - 90.0 * t) * i as F64 / AUDIO_SAMPLE_RATE as F64) * 0.55
+		samples.Push((noise + thud) * env * 0.22)
+		i += 1
+	}
+	match audio.NewBuffer(AUDIO_SAMPLE_RATE, 1, samples) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err("hit buf: " + e.ToString())
+	}
+}
+
+fun SynthGem() -> audio.AudioBuffer ! String {
+	let frames: I64 = 3200
+	let samples = List[F64].WithCapacity(frames)
+	var i: I64 = 0
+	for i < frames {
+		let t = i as F64 / frames as F64
+		let env = (1.0 - t) * (1.0 - t)
+		let f = if t < 0.35 { 880.0 } else { 1320.0 }
+		let s = math.Sin(6.283185307179586 * f * i as F64 / AUDIO_SAMPLE_RATE as F64)
+		samples.Push(s * env * 0.24)
+		i += 1
+	}
+	match audio.NewBuffer(AUDIO_SAMPLE_RATE, 1, samples) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err("gem buf: " + e.ToString())
+	}
+}
+
+fun SynthLevelUp() -> audio.AudioBuffer ! String {
+	let frames: I64 = 11000
+	let samples = List[F64].WithCapacity(frames)
+	var i: I64 = 0
+	for i < frames {
+		let t = i as F64 / frames as F64
+		let env = 1.0 - t
+		let c1 = math.Sin(6.283185307179586 * 523.25 * i as F64 / AUDIO_SAMPLE_RATE as F64)
+		let c2 = math.Sin(6.283185307179586 * 659.25 * i as F64 / AUDIO_SAMPLE_RATE as F64)
+		let c3 = math.Sin(6.283185307179586 * 783.99 * i as F64 / AUDIO_SAMPLE_RATE as F64)
+		samples.Push((c1 + c2 + c3) * 0.14 * env)
+		i += 1
+	}
+	match audio.NewBuffer(AUDIO_SAMPLE_RATE, 1, samples) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err("level buf: " + e.ToString())
+	}
+}
+
+fun SynthNova() -> audio.AudioBuffer ! String {
+	let frames: I64 = 8800
+	let samples = List[F64].WithCapacity(frames)
+	var i: I64 = 0
+	for i < frames {
+		let t = i as F64 / frames as F64
+		let env = (1.0 - t) * (1.0 - t)
+		let freq = 260.0 - 200.0 * t
+		let s = math.Sin(6.283185307179586 * freq * i as F64 / AUDIO_SAMPLE_RATE as F64)
+		samples.Push(s * env * 0.45)
+		i += 1
+	}
+	match audio.NewBuffer(AUDIO_SAMPLE_RATE, 1, samples) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err("nova buf: " + e.ToString())
+	}
+}
+
+pub fun NewSynthBank() -> SynthBank ! String {
+	let fmt = audio_mixer.MixerFormat.Stereo(AUDIO_SAMPLE_RATE)
+	let limits = audio_mixer.MixerLimits{ maxVoices: AUDIO_MAX_VOICES; maxFramesPerMix: 4096 }
+	var mixer = match audio_mixer.Mixer.New(fmt, limits) {
+		.Ok(m) => m
+		.Err(e) => return .Err("mixer init: " + e.ToString())
+	}
+	mixer.SetSoftClip(true)
+	mixer.SetMasterVolume(0.75)
+	let laserBuf = try SynthLaser()
+	let hitBuf = try SynthHit()
+	let gemBuf = try SynthGem()
+	let levelBuf = try SynthLevelUp()
+	let novaBuf = try SynthNova()
+	.Ok(SynthBank{
+		mixer: mixer
+		laserBuf: laserBuf
+		hitBuf: hitBuf
+		gemBuf: gemBuf
+		levelBuf: levelBuf
+		novaBuf: novaBuf
+		lastPcm: List[F32].WithCapacity(AUDIO_FRAMES_PER_TICK * AUDIO_CHANNELS)
+	})
+}
+
+/// Drains pending game audio cues into `mixer` and mixes exactly `735` stereo frames (`1470` `F32` samples).
+pub fun StepAudioFrame(var bank: SynthBank, var st: ^GameState) -> List[F32] {
+	bank.mixer.SetListenerPosition(st.playerX, st.playerY)
+	let nCues = st.pendingAudio.Len()
+	var i: I64 = 0
+	for i < nCues {
+		let cue = st.pendingAudio[i]
+		let buf = if cue.kind == 0 {
+			bank.laserBuf
+		} else if cue.kind == 1 {
+			bank.hitBuf
+		} else if cue.kind == 2 {
+			bank.gemBuf
+		} else if cue.kind == 3 {
+			bank.levelBuf
+		} else {
+			bank.novaBuf
+		}
+		if bank.mixer.ActiveVoices() < AUDIO_MAX_VOICES {
+			let opts = audio_mixer.PlayOptions{
+				volume: 0.7
+				pan: 0.0
+				looping: false
+				spatial: true
+				x: cue.x
+				y: cue.y
+			}
+			_ = bank.mixer.Play(buf, opts)
+		}
+		i += 1
+	}
+	st.pendingAudio.Clear()
+
+	let mixed = bank.mixer.Mix(AUDIO_FRAMES_PER_TICK)
+	bank.lastPcm = mixed
+	if st.settings.muted {
+		let mutedOut = List[F32].WithCapacity(mixed.Len())
+		var k: I64 = 0
+		for k < mixed.Len() {
+			mutedOut.Push(0.0 as F32)
+			k += 1
+		}
+		return mutedOut
+	}
+	mixed
+}

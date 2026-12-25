@@ -1,0 +1,63 @@
+//! Deterministic SplitMix64 PRNG (zero OS entropy, identical on Native and WASM).
+
+pub struct SplitMix64 {
+	pub state: U64
+}
+
+def SplitMix64 {
+	pub fun New(seed: U64) -> SplitMix64 {
+		SplitMix64{ state: seed }
+	}
+
+	@NoGC
+	pub fun NextU64(var self) -> U64 {
+		self.state = self.state + 0x9E3779B97F4A7C15u64
+		var z = self.state
+		z = (z ^ (z >> 30u64)) * 0xBF58476D1CE4E5B9u64
+		z = (z ^ (z >> 27u64)) * 0x94D049BB133111EBu64
+		z ^ (z >> 31u64)
+	}
+
+	/// Returns deterministic float uniformly in `[0.0, 1.0)`.
+	@NoGC
+	pub fun NextF64(var self) -> F64 {
+		let bits = self.NextU64() >> 11u64
+		bits as F64 * (1.0 / 9007199254740992.0)
+	}
+
+	/// Returns deterministic float uniformly in `[lo, hi)`.
+	@NoGC
+	pub fun RangeF64(var self, lo: F64, hi: F64) -> F64 {
+		lo + (hi - lo) * self.NextF64()
+	}
+
+	/// Returns deterministic integer in `[0, limit)` (`limit > 0`).
+	@NoGC
+	pub fun NextIndex(var self, limit: I64) -> I64 {
+		if limit <= 0 {
+			return 0
+		}
+		(self.NextU64() % limit as U64) as I64
+	}
+}
+
+/// FNV-1a 64-bit hash helpers for deterministic state verification.
+pub const FNV_OFFSET: U64 = 0xcbf29ce484222325u64
+pub const FNV_PRIME: U64 = 0x100000001b3u64
+
+@NoGC
+pub fun HashMixU64(h: U64, v: U64) -> U64 {
+	var out = h
+	var i: U64 = 0u64
+	for i < 8u64 {
+		let b = (v >> (i * 8u64)) & 0xFFu64
+		out = (out ^ b) * FNV_PRIME
+		i += 1u64
+	}
+	out
+}
+
+@NoGC
+pub fun HashMixI64(h: U64, v: I64) -> U64 {
+	HashMixU64(h, v as U64)
+}

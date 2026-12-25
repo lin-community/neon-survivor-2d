@@ -1,0 +1,241 @@
+//! Headless 600-frame replay runner, golden PNG exporter/verifier, and metrics.json emitter.
+//! Usage:
+//!   lin run cmd/headless -- [--write-golden] [--verify-golden]
+
+import gui
+import image
+import replay
+import src
+import src.core
+import std.fs
+import std.os
+import std.time
+
+fun U64ToHex(v: U64) -> String {
+	let hex = "0123456789abcdef"
+	var out = "0x"
+	var shift: I64 = 60
+	for shift >= 0 {
+		let nib = ((v >> (shift as U64)) & 0xFu64) as I64
+		out = out + String.FromBytes([hex.ByteAt(nib)].AsSlice())
+		shift -= 4
+	}
+	out
+}
+
+fun PixelsToImage(pixels: List[U32], w: I64, h: I64) -> image.Image {
+	let bytes = List[U8].WithCapacity(w * h * 4)
+	var i: I64 = 0
+	let total = w * h
+	for i < total {
+		let c = pixels[i]
+		bytes.Push(((c >> 24u32) & 0xFFu32) as U8)
+		bytes.Push(((c >> 16u32) & 0xFFu32) as U8)
+		bytes.Push(((c >> 8u32) & 0xFFu32) as U8)
+		bytes.Push((c & 0xFFu32) as U8)
+		i += 1
+	}
+	image.Image{ width: w; height: h; pixels: bytes }
+}
+
+fun WritePng(path: String, pixels: List[U32], w: I64, h: I64) -> Unit ! String {
+	let img = PixelsToImage(pixels, w, h)
+	let encoded = match image.EncodePng(img) {
+		.Ok(b) => b
+		.Err(e) => return .Err("encode png failed: " + e)
+	}
+	match fs.WriteBytes(path, encoded.AsSlice()) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err("write png failed: " + e.ToString())
+	}
+}
+
+fun VerifyGoldenPng(
+	goldenPath: String,
+	actualPx: List[U32],
+	w: I64,
+	h: I64,
+	maxChDiff: I64,
+	maxRatio: F64
+) -> Unit ! String {
+	let raw = match fs.ReadBytes(goldenPath) {
+		.Ok(b) => b
+		.Err(e) => return .Err("read golden failed (" + goldenPath + "): " + e.ToString())
+	}
+	let golden = match image.DecodePng(raw) {
+		.Ok(im) => im
+		.Err(e) => return .Err("decode golden failed (" + goldenPath + "): " + e)
+	}
+	if golden.width != w || golden.height != h {
+		return .Err("golden dimension mismatch: " + goldenPath)
+	}
+	let total = w * h
+	var overCount: I64 = 0
+	var i: I64 = 0
+	for i < total {
+		let c = actualPx[i]
+		let ar = ((c >> 24u32) & 0xFFu32) as I64
+		let ag = ((c >> 16u32) & 0xFFu32) as I64
+		let ab = ((c >> 8u32) & 0xFFu32) as I64
+		let aa = (c & 0xFFu32) as I64
+		let off = i * 4
+		let dr = if ar > golden.pixels[off] as I64 {
+			ar - golden.pixels[off] as I64
+		} else {
+			golden.pixels[off] as I64 - ar
+		}
+		let dg = if ag > golden.pixels[off + 1] as I64 {
+			ag - golden.pixels[off + 1] as I64
+		} else {
+			golden.pixels[off + 1] as I64 - ag
+		}
+		let db = if ab > golden.pixels[off + 2] as I64 {
+			ab - golden.pixels[off + 2] as I64
+		} else {
+			golden.pixels[off + 2] as I64 - ab
+		}
+		let da = if aa > golden.pixels[off + 3] as I64 {
+			aa - golden.pixels[off + 3] as I64
+		} else {
+			golden.pixels[off + 3] as I64 - aa
+		}
+		if dr > maxChDiff || dg > maxChDiff || db > maxChDiff || da > maxChDiff {
+			overCount += 1
+		}
+		i += 1
+	}
+	let ratio = overCount as F64 / total as F64
+	if ratio > maxRatio {
+		return .Err("golden mismatch on " + goldenPath + ": ratio=" + ratio.ToString() + " (" + overCount.ToString() + " px)")
+	}
+	.Ok(.())
+}
+
+pub fun Main() -> I64 {
+	let args = os.Args()
+	var writeGolden = false
+	var verifyGolden = false
+	var i: I64 = 0
+	for i < args.Len() {
+		if args[i] == "--write-golden" {
+			writeGolden = true
+		}
+		if args[i] == "--verify-golden" {
+			verifyGolden = true
+		}
+		i += 1
+	}
+
+	_ = fs.EnsureDir("out/2d")
+	_ = fs.EnsureDir("tests/replays")
+	_ = fs.EnsureDir("tests/golden")
+
+	// Ensure deterministic stress_600.lrep exists (or regenerate if --write-golden)
+	let replayPath = "tests/replays/stress_600.lrep"
+	var replayBytes: List[U8] = []
+	if writeGolden {
+		replayBytes = match core.BuildStress600Replay(core.STRESS_SEED) {
+			.Ok(b) => b
+			.Err(e) => {
+				Println("ERROR: " + e)
+				return 1
+			}
+		}
+		_ = fs.WriteBytes(replayPath, replayBytes.AsSlice())
+	} else {
+		match fs.ReadBytes(replayPath) {
+			.Ok(b) => {
+				replayBytes = b
+			}
+			.Err(_) => {
+				replayBytes = match core.BuildStress600Replay(core.STRESS_SEED) {
+					.Ok(b) => b
+					.Err(e) => {
+						Println("ERROR: " + e)
+						return 1
+					}
+				}
+				_ = fs.WriteBytes(replayPath, replayBytes.AsSlice())
+			}
+		}
+	}
+
+	let player = match replay.ReplayPlayer.FromBytes(replayBytes.AsSlice()) {
+		.Ok(p) => p
+		.Err(e) => {
+			Println("ERROR decode replay: " + e.ToString())
+			return 1
+		}
+	}
+	let eng = match core.GameEngine.New(core.STRESS_SEED, src.ARENA_MAP_JSON, src.HUD_FONT_TTF, true) {
+		.Ok(e) => e
+		.Err(e) => {
+			Println("ERROR init engine: " + e)
+			return 1
+		}
+	}
+
+	let tStart = time.NowNanos()
+	var f: I64 = 0
+	for f < core.STRESS_FRAMES {
+		_ = player.StepAndFeed(eng.inputState)
+		if f == 0 || f == 300 || f == 599 {
+			eng.Render(gui.GuiInput.New())
+			let px = eng.Pixels()
+			let fname = if f == 0 {
+				"frame_0000.png"
+			} else if f == 300 {
+				"frame_0300.png"
+			} else {
+				"frame_0599.png"
+			}
+			let outPath = "out/2d/" + fname
+			match WritePng(outPath, px, core.VIEW_W, core.VIEW_H) {
+				.Ok(_) => {}
+				.Err(e) => {
+					Println("ERROR: " + e)
+					return 1
+				}
+			}
+			let goldenPath = "tests/golden/" + fname
+			if writeGolden {
+				match WritePng(goldenPath, px, core.VIEW_W, core.VIEW_H) {
+					.Ok(_) => Println("WROTE GOLDEN " + goldenPath)
+					.Err(e) => {
+						Println("ERROR: " + e)
+						return 1
+					}
+				}
+			}
+			if verifyGolden {
+				match VerifyGoldenPng(goldenPath, px, core.VIEW_W, core.VIEW_H, 2, 0.002) {
+					.Ok(_) => Println("VERIFIED GOLDEN " + goldenPath)
+					.Err(e) => {
+						Println("FAIL: " + e)
+						return 1
+					}
+				}
+			}
+		}
+		eng.Step()
+		f += 1
+	}
+	let totalMs = (time.NowNanos() - tStart) as F64 / 1_000_000.0
+	let tel = eng.Telemetry()
+	let hashHex = U64ToHex(tel.stateHash)
+
+	let metricsJson = "{\n" + #"  "frames": "# + tel.frameIndex.ToString() + ",\n" + #"  "totalMs": "# +
+		totalMs.ToString() + ",\n" + #"  "activeEntities": "# + tel.activeEntities.ToString() +
+		",\n" + #"  "peakEntities": "# + eng.state.stressSpawnedPeak.ToString() + ",\n" +
+		#"  "enemies": "# + tel.enemyCount.ToString() + ",\n" + #"  "projectiles": "# +
+		tel.projCount.ToString() + ",\n" + #"  "gems": "# + tel.gemCount.ToString() + ",\n" +
+		#"  "particles": "# + tel.particleCount.ToString() + ",\n" + #"  "sleepingBodies": "# +
+		tel.sleepingBodies.ToString() + ",\n" + #"  "flowRebuilds": "# +
+		tel.flowRebuilds.ToString() + ",\n" + #"  "raycastHits": "# + tel.raycastHits.ToString() +
+		",\n" + #"  "stateHash": ""# + hashHex + "\"\n" + "}\n"
+	_ = fs.WriteBytes("out/2d/metrics.json", metricsJson.Bytes())
+	Println("HEADLESS frame=" + tel.frameIndex.ToString() + " entities=" +
+		tel.activeEntities.ToString() + " peak=" + eng.state.stressSpawnedPeak.ToString() +
+		" stateHash=" + hashHex)
+	0
+}
