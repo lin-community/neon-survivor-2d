@@ -131,7 +131,7 @@ fun DrawCheckboxFast(
 	label: String,
 	checked: Bool,
 	hovered: Bool,
-	scale: I64
+	scale: I64,
 ) {
 	let boxSize = 16.0
 	let gap = 8.0
@@ -221,7 +221,7 @@ fun RenderTelemetryPanelFast(
 	var canvas: draw2d.CanvasRgba,
 	tel: FrameTelemetry,
 	settings: SimSettings,
-	guiInput: gui.GuiInput
+	guiInput: gui.GuiInput,
 ) {
 	let theme = panel.theme
 	let scale: I64 = if theme.fontScale > 0 {
@@ -290,7 +290,7 @@ fun RenderTelemetryPanelFast(
 			PANEL_Y + RoundHalfAwayI64(cy + (lineH - textH) * 0.5),
 			panel.fmtBuf.AsSlice(),
 			col,
-			scale
+			scale,
 		)
 		cy = cy + lineH + spacing
 		li += 1
@@ -341,7 +341,7 @@ fun RenderTelemetryPanelFast(
 		math.Floor(by) as I64,
 		math.Ceil(availW) as I64,
 		math.Ceil(barH) as I64,
-		theme.border.ToU32()
+		theme.border.ToU32(),
 	)
 	let hpW = ((2 * draw2d.FONT_5X7_ADVANCE_X - 1) * scale) as F64
 	let hpTx = RoundHalfAwayI64(bx + (availW - hpW) * 0.5)
@@ -361,7 +361,7 @@ pub fun RenderTelemetryPanel(
 	var canvas: draw2d.CanvasRgba,
 	tel: FrameTelemetry,
 	var settings: SimSettings,
-	guiInput: gui.GuiInput
+	guiInput: gui.GuiInput,
 ) {
 	let hasInteraction = guiInput.mousePressed || guiInput.mouseReleased || guiInput.mouseDown ||
 		guiInput.keysPressed.Len() > 0 || guiInput.textInput.Len() > 0
@@ -436,7 +436,7 @@ pub fun RenderTelemetryPanel(
 								x1 - x0,
 								y1 - y0,
 								color.ToU32(),
-								color.a
+								color.a,
 							)
 						}
 					}
@@ -469,7 +469,7 @@ pub fun RenderTelemetryPanel(
 									rx1 - rx0,
 									topEnd - ry0,
 									packed,
-									color.a
+									color.a,
 								)
 								DrawRectMaybeBlend(
 									var canvas,
@@ -478,7 +478,7 @@ pub fun RenderTelemetryPanel(
 									rx1 - rx0,
 									ry1 - botStart,
 									packed,
-									color.a
+									color.a,
 								)
 								if botStart > topEnd {
 									DrawRectMaybeBlend(
@@ -488,7 +488,7 @@ pub fun RenderTelemetryPanel(
 										leftEnd - rx0,
 										botStart - topEnd,
 										packed,
-										color.a
+										color.a,
 									)
 									DrawRectMaybeBlend(
 										var canvas,
@@ -497,7 +497,7 @@ pub fun RenderTelemetryPanel(
 										rx1 - rightStart,
 										botStart - topEnd,
 										packed,
-										color.a
+										color.a,
 									)
 								}
 							}
@@ -523,7 +523,7 @@ pub fun RenderTelemetryPanel(
 									x1 - x0,
 									y1 - y0,
 									color.ToU32(),
-									color.a
+									color.a,
 								)
 							} else {
 								canvas.FillRoundedRectAA(
@@ -532,7 +532,7 @@ pub fun RenderTelemetryPanel(
 									rect.width,
 									rect.height,
 									r,
-									color.ToU32()
+									color.ToU32(),
 								)
 							}
 						}
@@ -545,7 +545,7 @@ pub fun RenderTelemetryPanel(
 								ox + end.x,
 								oy + end.y,
 								thickness,
-								color.ToU32()
+								color.ToU32(),
 							)
 						}
 					}
@@ -556,7 +556,7 @@ pub fun RenderTelemetryPanel(
 								PANEL_Y + RoundHalfAwayI64(pos.y),
 								text,
 								color.ToU32(),
-								scale
+								scale,
 							)
 						}
 					}

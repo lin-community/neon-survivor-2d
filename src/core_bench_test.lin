@@ -21,10 +21,10 @@ fun BenchStep1000Entities(b: ^testing.Bench) {
 		eng.Step()
 		i += 1
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		eng.Step()
 		b.Keep(eng.StateHash())
-	})
+	}
 }
 
 @Bench
@@ -36,21 +36,20 @@ fun BenchRender960x540(b: ^testing.Bench) {
 		i += 1
 	}
 	let idle = gui.GuiInput.New()
-	b.Iter(() => {
+	b.Iter { =>
 		eng.Render(idle)
 		b.Keep(eng.renderer.canvas.GetPixel(480, 270))
-	})
+	}
 }
 
 @Bench
 fun BenchFlowFieldRebuild(b: ^testing.Bench) {
 	let eng = MakeBenchEngine(false)
-	var step: I64 = 1
-	b.Iter(() => {
+	b.Iter { =>
 		eng.state.frameIndex = eng.state.frameIndex + core.FLOW_REBUILD_INTERVAL
 		core.MaybeRebuildFlow(var eng.state)
 		b.Keep(eng.state.flowRebuilds)
-	})
+	}
 }
 
 @Bench
@@ -61,5 +60,5 @@ fun BenchHashState64(b: ^testing.Bench) {
 		eng.Step()
 		i += 1
 	}
-	b.Iter(() => { b.Keep(eng.StateHash()) })
+	b.Iter { => b.Keep(eng.StateHash()) }
 }

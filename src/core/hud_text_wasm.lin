@@ -68,7 +68,7 @@ pub fun DrawHudTextBytes(
 	y: I64,
 	bytes: Slice[U8],
 	emPx: F64,
-	color: U32
+	color: U32,
 ) {
 	var pos: I64 = 0
 	var penX = x
@@ -88,7 +88,7 @@ pub fun DrawHudTextBytes(
 						bm.width,
 						bm.height,
 						bm.width,
-						color
+						color,
 					)
 				}
 				penX += if bm.advancePx > 0 {
@@ -111,7 +111,7 @@ pub fun DrawHudText(
 	y: I64,
 	msg: String,
 	emPx: F64,
-	color: U32
+	color: U32,
 ) {
 	DrawHudTextBytes(var tr, var canvas, x, y, msg.Bytes(), emPx, color)
 }

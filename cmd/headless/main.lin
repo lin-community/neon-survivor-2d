@@ -56,7 +56,7 @@ fun VerifyGoldenPng(
 	w: I64,
 	h: I64,
 	maxChDiff: I64,
-	maxRatio: F64
+	maxRatio: F64,
 ) -> Unit ! String {
 	let raw = match fs.ReadBytes(goldenPath) {
 		.Ok(b) => b

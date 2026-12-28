@@ -6,7 +6,6 @@
 
 import core.math
 import gui
-import input
 import pathfinding
 import physics2d
 import replay
@@ -222,7 +221,7 @@ fun TestStressPeak1000AndScalingRatio(t: ^testing.Test) {
 			var eLarge.state,
 			sp.x + (i % 13) as F64 * 14.0,
 			sp.y + (i / 13 % 13) as F64 * 14.0,
-			i % 20 == 0
+			i % 20 == 0,
 		)
 		i += 1
 	}

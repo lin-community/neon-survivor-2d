@@ -88,7 +88,7 @@ pub fun NewHudTextRenderer(ttfBytes: Slice[U8]) -> HudTextRenderer ! String {
 		0x9713u32, 0x8679u32, 0x5E78u32, 0x5B58u32, 0x8005u32, 0x6CE2u32, 0x6B21u32, 0x751Fu32,
 		0x547Du32, 0x7ECFu32, 0x9A8Cu32, 0x7B49u32, 0x7EA7u32, 0x5206u32, 0x6570u32, 0x5B9Eu32,
 		0x4F53u32, 0x4F11u32, 0x7720u32, 0x6D41u32, 0x573Au32, 0x5F39u32, 0x5E55u32, 0x6682u32,
-		0x505Cu32, 0x9759u32, 0x97F3u32, 0x6027u32, 0x80FDu32, 0x5E27u32
+		0x505Cu32, 0x9759u32, 0x97F3u32, 0x6027u32, 0x80FDu32, 0x5E27u32,
 	]
 	var ci: I64 = 0
 	for ci < cjkSamples.Len() {
@@ -154,7 +154,7 @@ pub fun DrawHudTextBytes(
 	y: I64,
 	bytes: Slice[U8],
 	emPx: F64,
-	color: U32
+	color: U32,
 ) {
 	let n = bytes.Len()
 	if n == 0 {
@@ -212,7 +212,7 @@ pub fun DrawHudText(
 	y: I64,
 	msg: String,
 	emPx: F64,
-	color: U32
+	color: U32,
 ) {
 	DrawHudTextBytes(var tr, var canvas, x, y, msg.Bytes(), emPx, color)
 }

@@ -4,7 +4,7 @@
 
 import gui
 import input
-import std.alloc
+import core.alloc
 import src.core
 import src
 

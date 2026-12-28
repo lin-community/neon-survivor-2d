@@ -1,7 +1,7 @@
 [package]
 name = "neon-survivor-2d"
 version = "0.1.0"
-lin = ">=0.21.3"
+lin = ">=0.22.0"
 entry = "src"
 description = "Wave 3 2D high-density neon survivor showcase uniting 13 pure-Lin game packages with native window and WASM dual targets."
 description_zh = "Wave 3 2D 霓虹割草生存实战标杆：串联 13 个纯 Lin 游戏包，支持原生零 SDL 窗口与浏览器 WASM 双端游玩及 600 帧确定性压测。"

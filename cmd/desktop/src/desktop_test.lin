@@ -3,17 +3,25 @@
 @file:When(BuildTarget.IS_TEST)
 
 import input
+import neon_survivor_2d
+import neon_survivor_2d.core
 import std.testing
 import window
 
 @Test
-fun TestMockWindowEventPumpAndPresentRgba(t: ^testing.Test) {
+fun TestDesktopKeyMappingAndMockWindowFrame(t: ^testing.Test) {
+	_ = t.AssertSome(MapKeyCode(.W))
+	_ = t.AssertSome(MapKeyCode(.Space))
+	_ = t.AssertSome(MapKeyCode(.Escape))
+
 	let cfg = window.WindowConfig{
 		title: "Neon Survivor 2D Mock"
-		width: 320 as I32
-		height: 180 as I32
+		width: DEFAULT_W
+		height: DEFAULT_H
 		resizable: false
 		visible: false
+		vsync: false
+		highDpi: false
 	}
 	var win = match window.Window.OpenMock(cfg) {
 		.Ok(w) => w
@@ -31,31 +39,23 @@ fun TestMockWindowEventPumpAndPresentRgba(t: ^testing.Test) {
 	let handle = win.NativeHandle()
 	t.Assert(handle.windowHandle != 0usize, "mock native handle populated")
 
-	let im = input.InputMap.New()
-	_ = im.BindKey("left", input.KEY_A)
-	_ = im.BindKey("nova", input.KEY_SPACE)
-	let ist = input.InputState.New(im)
+	let eng = match core.GameEngine.New(core.STRESS_SEED, neon_survivor_2d.ARENA_MAP_JSON, neon_survivor_2d.HUD_FONT_TTF, false) {
+		.Ok(e) => e
+		.Err(e) => {
+			t.Fail("engine init failed: " + e)
+			return
+		}
+	}
 
-	let quit = match PumpWindowEvents(var win, ist) {
+	let quit = match RunSingleFrame(var win, eng) {
 		.Ok(q) => q
 		.Err(e) => {
-			t.Fail("PumpWindowEvents failed: " + e)
+			t.Fail("RunSingleFrame failed: " + e)
 			return
 		}
 	}
 	t.Assert(!quit, "empty event queue does not quit")
-
-	let total: I64 = 320 * 180
-	let pixels = List[U32].WithCapacity(total)
-	var i: I64 = 0
-	for i < total {
-		pixels.Push(0x0B1220FFu32)
-		i += 1
-	}
-	match win.PresentRgbaU32(pixels.AsSlice(), 320 as I32, 180 as I32) {
-		.Ok(_) => {}
-		.Err(e) => t.Fail("PresentRgbaU32 failed: " + e.ToString())
-	}
+	t.Equal(eng.state.frameIndex, 1)
 
 	// Verify Close is idempotent
 	win.Close()

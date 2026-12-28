@@ -205,7 +205,7 @@ def GameEngine {
 			st,
 			st.playerX + st.playerVx * dt,
 			st.playerY + st.playerVy * dt,
-			PLAYER_RADIUS
+			PLAYER_RADIUS,
 		)
 		st.playerX = nextPlayer.x
 		st.playerY = nextPlayer.y
@@ -248,7 +248,7 @@ def GameEngine {
 				st.playerY + st.playerAimY * 14.0,
 				st.playerAimX,
 				st.playerAimY,
-				0
+				0,
 			)
 			st.pendingAudio.Push(AudioCue{ kind: 0 as I32; x: st.playerX; y: st.playerY })
 		}

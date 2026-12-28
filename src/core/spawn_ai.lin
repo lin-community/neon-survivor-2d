@@ -191,7 +191,7 @@ pub fun UpdateSpawner(var st: ^GameState) {
 					COL_ACCENT_GLOW
 				} else {
 					COL_ENEMY_MAGENTA
-				}
+				},
 			)
 		}
 		// Emit dense barrage of player projectiles to showcase Raycast2dHit & QueryAabb
@@ -219,7 +219,7 @@ pub fun TriggerPulseNova(var st: ^GameState) {
 	let r = PLAYER_NOVA_RADIUS
 	let region = vecmath.Aabb2.New(
 		vecmath.Vec2.New(st.playerX - r, st.playerY - r),
-		vecmath.Vec2.New(st.playerX + r, st.playerY + r)
+		vecmath.Vec2.New(st.playerX + r, st.playerY + r),
 	)
 	let hits = st.phys.QueryAabb(region)
 	// Map hit physics ids back to knockback/damage on enemies
