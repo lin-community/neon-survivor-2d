@@ -2,6 +2,7 @@
 //! Pure Lin: zero FFI, zero clocks, zero IO.
 
 import core.math
+import core.mem
 import ecs
 import physics2d
 import vecmath
@@ -253,10 +254,20 @@ pub fun TriggerPulseNova(var st: ^GameState) {
 @NoGC
 pub fun RebuildEnemyGrid(var st: ^GameState) {
 	let nCells = MAP_TILES_W * MAP_TILES_H
-	var ci: I64 = 0
-	for ci < nCells {
-		st.cellHead[ci] = -1 as I32
-		ci += 1
+	var head = st.cellHead
+	if head.Len() >= nCells {
+		fixed (head) {
+			// SAFETY: Verified `head.Len() >= nCells`; writing `0xFF` bytes fills every `I32` with `-1`.
+			unsafe {
+				mem.Set(head.AsPtr() as *U8, 0xFFu8, nCells * 4)
+			}
+		}
+	} else {
+		var ci: I64 = 0
+		for ci < head.Len() {
+			head[ci] = -1 as I32
+			ci += 1
+		}
 	}
 	let n = st.enemyStore.Len()
 	let cap = st.enemyNext.Len()
