@@ -1,8 +1,10 @@
 # neon-survivor-2d
 
-Wave 3 standalone 2D showcase uniting **13 pure-Lin game packages** in a high-density `MidnightDark` neon survivor demo (`1,000+` active entities at fixed `60 Hz`), with dual targets:
+English | [简体中文](README.zh-CN.md)
 
-- **Native desktop** (`cmd/desktop`): zero-SDL cross-platform window via `window@0.1.0` (`Window.OpenMock` tested headlessly in CI)
+Wave 3 standalone 2D showcase uniting **13 pure-Lin game packages** (requires **Lin `>=0.22.0`**) in a high-density `MidnightDark` neon survivor demo (`1,000+` active entities at fixed `60 Hz`), with dual targets:
+
+- **Native desktop** (`cmd/desktop`): zero-SDL cross-platform window via `window@0.1.0` wired to the `GameEngine` loop + `PresentRgba` (`Window.OpenMock` tested headlessly in CI)
 - **Browser WASM** (`src/client` + `web/`): `wasm32-none` linear-memory `RGBA8888` frame output + non-blocking Web Audio ring buffer
 - **Headless 600-frame regression** (`cmd/headless`): deterministic `LREP` replay (`stress_600.lrep`), golden PNG verification, and bit-for-bit Native vs WASM `FNV-1a 64-bit` `stateHash` parity
 
@@ -76,7 +78,7 @@ lin test --no-cache --race -v .
 
 ## Performance Baselines
 
-Measured serially on an idle `aarch64-macos` machine (`Lin 0.21.3`, `lin bench . --samples 5 --time 200ms`):
+Historical baseline measured serially on an idle `aarch64-macos` machine (`Lin 0.21.3`, `lin bench . --samples 5 --time 200ms`; recent `0.22.0` update clears the `64×64` enemy spatial grid with `mem.Set`):
 
 | Benchmark | Before | After | Speedup | Allocs / op (Before -> After) | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |

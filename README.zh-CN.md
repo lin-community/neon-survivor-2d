@@ -1,8 +1,10 @@
 # neon-survivor-2d
 
-Wave 3 独立 2D 旗舰 Showcase，在 `MidnightDark` 暗色霓虹主题下串联 **13 个纯 Lin 游戏包**，支持固定 `60 Hz` 同屏 **1,000+ 活跃实体**压测与双端运行：
+[English](README.md) | 简体中文
 
-- **原生桌面端**（`cmd/desktop`）：基于 `window@0.1.0` 的零 SDL 跨平台窗口（CI 通过 `Window.OpenMock` 无头验证）
+Wave 3 独立 2D 旗舰 Showcase，在 `MidnightDark` 暗色霓虹主题下串联 **13 个纯 Lin 游戏包**（要求 **Lin `>=0.22.0`**），支持固定 `60 Hz` 同屏 **1,000+ 活跃实体**压测与双端运行：
+
+- **原生桌面端**（`cmd/desktop`）：基于 `window@0.1.0` 的零 SDL 跨平台窗口，已接入 `GameEngine` 主循环与 `PresentRgba`（CI 通过 `Window.OpenMock` 无头验证）
 - **浏览器 WASM 端**（`src/client` + `web/`）：`wasm32-none` 线性内存导出 `RGBA8888` 帧缓冲 + 非阻塞 Web Audio 环形缓冲
 - **无头 600 帧回归**（`cmd/headless`）：确定性 `LREP` 录像（`stress_600.lrep`）、黄金 PNG 校验以及 Native 与 WASM 末帧 `FNV-1a 64-bit` `stateHash` 逐位一致验证
 
@@ -76,7 +78,7 @@ lin test --no-cache --race -v .
 
 ## Performance Baselines
 
-空闲 `aarch64-macos` 机器单队列串行实测（`Lin 0.21.3`，`lin bench . --samples 5 --time 200ms`）：
+历史基线，空闲 `aarch64-macos` 机器单队列串行实测（`Lin 0.21.3`，`lin bench . --samples 5 --time 200ms`；近期 `0.22.0` 更新已改用 `mem.Set` 清空 `64×64` 敌人空间网格）：
 
 | 基准项 | 优化前 | 优化后 | 提速 | Allocs / op（前 -> 后） | 说明 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
