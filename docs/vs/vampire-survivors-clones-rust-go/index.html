@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>neon-survivor-2d (Lin Lang) vs Rust Bevy/Macroquad &amp; Go Ebitengine</title>
+  <meta name="description" content="Honest engineering comparison of neon-survivor-2d 0.1.0 for the Lin Programming Language against Rust Bevy/Macroquad and Go Ebitengine Vampire-Survivors-style 2D starters across fixed-timestep determinism, rendering, WASM parity, and ecosystem maturity.">
+  <link rel="canonical" href="https://lin-community.github.io/neon-survivor-2d/vs/vampire-survivors-clones-rust-go/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="neon-survivor-2d · Lin Programming Language">
+  <meta property="og:title" content="neon-survivor-2d (Lin) vs Rust Bevy/Macroquad &amp; Go Ebitengine">
+  <meta property="og:description" content="Comparing pure-Lin fixed 60 Hz 2D horde simulation, software rendering, and bit-exact Native/WASM replay against Rust and Go 2D game stacks.">
+  <meta property="og:url" content="https://lin-community.github.io/neon-survivor-2d/vs/vampire-survivors-clones-rust-go/">
+  <meta property="og:image" content="https://lin-community.github.io/neon-survivor-2d/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="neon-survivor-2d (Lin) vs Rust Bevy/Macroquad &amp; Go Ebitengine">
+  <meta name="twitter:description" content="Honest architectural comparison for 2D horde-survivor games across Lin Programming Language, Rust, and Go.">
+  <meta name="twitter:image" content="https://lin-community.github.io/neon-survivor-2d/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "neon-survivor-2d (Lin Programming Language) vs Rust Bevy/Macroquad and Go Ebitengine",
+    "description": "Engineering comparison of pure-Lin 2D horde-survivor architecture against Rust Bevy/Macroquad and Go Ebitengine.",
+    "url": "https://lin-community.github.io/neon-survivor-2d/vs/vampire-survivors-clones-rust-go/",
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "neon-survivor-2d",
+      "softwareVersion": "0.1.0",
+      "programmingLanguage": "Lin",
+      "codeRepository": "https://github.com/lin-community/neon-survivor-2d"
+    }
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../../assets/neon-survivor-2d.svg">
+  <link rel="preload" href="../../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("lin-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      if (q === "light" || q === "dark") theme = q;
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img class="brand-logo" src="../../assets/neon-survivor-2d.svg" width="30" height="30" alt="">
+        <span class="brand-word">neon-survivor-2d</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="Primary">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../guides/fixed-timestep-ecs-2d/">ECS Guide</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle color theme">
+          <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>
+          <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></svg>
+        </button>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="subpage-main">
+    <div class="container">
+      <article class="subpage-article">
+        <div class="subpage-crumb">
+          <a href="../../">neon-survivor-2d</a>
+          <span>/</span>
+          <span>Comparison</span>
+        </div>
+        <h1>neon-survivor-2d (Lin Lang) vs Rust Bevy/Macroquad &amp; Go Ebitengine</h1>
+        <p class="subpage-lead">
+          Building a 1,000-entity Vampire-Survivors-style 2D game exposes very different architectural priorities across <strong>Lin Programming Language</strong> (<code>neon-survivor-2d</code> v0.1.0), <strong>Rust</strong> (Bevy / Macroquad), and <strong>Go</strong> (Ebitengine). Here is an honest breakdown grounded strictly in verified capabilities and real tradeoffs.
+        </p>
+
+        <h2>Side-by-Side Architecture Matrix</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Dimension</th>
+                <th><code>neon-survivor-2d</code> (Lin)</th>
+                <th>Rust (Bevy / Macroquad)</th>
+                <th>Go (Ebitengine)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Core Simulation Design</strong></td>
+                <td>Sans-IO <code>GameEngine.Step()</code> at fixed <code>60 Hz</code>; 13 composable pure-Lin packages (<code>ecs</code>, <code>physics2d</code>, <code>pathfinding</code>, <code>replay</code>)</td>
+                <td>Bevy: full archetype ECS scheduler with <code>FixedUpdate</code>; Macroquad: immediate-mode loop with custom entity pools</td>
+                <td><code>ebiten.Game</code> interface with built-in fixed 60 TPS <code>Update()</code> and separate <code>Draw()</code></td>
+              </tr>
+              <tr>
+                <td><strong>Rendering Backend</strong></td>
+                <td>Pure-Lin CPU <code>draw2d</code> (<code>960&times;540</code> <code>RGBA8888</code>, <code>1.3 ms</code> / <code>0 B</code> allocs) — zero OpenGL/WebGPU dependency</td>
+                <td>Hardware GPU (<code>wgpu</code> in Bevy, OpenGL/WebGL in Macroquad) — scales to tens of thousands of GPU-instanced sprites &amp; shaders</td>
+                <td>Hardware GPU (Metal/DirectX/OpenGL/WebGL) with automatic sprite batching and Kage shaders</td>
+              </tr>
+              <tr>
+                <td><strong>Native = WASM Determinism</strong></td>
+                <td>Built-in first-class proof: <code>SplitMix64</code> + quantized <code>FNV-1a 64-bit</code> hash (<code>0x99016a1ca8c4dc58</code>) + 600f <code>LREP</code> replay + 3 golden PNGs verified in CI</td>
+                <td>Achievable with discipline (fixed PRNG, deterministic system ordering, avoiding parallel float drift), but not enforced out of the box in Bevy</td>
+                <td>Achievable in <code>Update()</code> with custom PRNG, though JS/WASM runtime bundles Go's GC and larger binary footprint</td>
+              </tr>
+              <tr>
+                <td><strong>Zero-SDL / Headless CI</strong></td>
+                <td><code>cmd/headless</code> runs 600 frames + PNG pixel diffs in <code>~1.09 s</code> with no display; <code>cmd/desktop</code> tests <code>window.Window.OpenMock</code> without a GPU</td>
+                <td>Bevy supports <code>MinimalPlugins</code> headless simulation; GPU visual regression requires headless Vulkan/SwiftShader or software rasterizer</td>
+                <td><code>Update()</code> logic is easily unit-tested; offscreen <code>Draw()</code> testing needs an OpenGL/Metal/Xvfb context on CI runners</td>
+              </tr>
+              <tr>
+                <td><strong>Audio Pipeline</strong></td>
+                <td>Procedural <code>audio</code> waveforms mixed via <code>audio-mixer</code> (<code>44,100 Hz</code> stereo, <code>735</code> frames/tick, soft clip) — zero external audio assets</td>
+                <td>Mature ecosystem (<code>bevy_kira_audio</code>, <code>rodio</code>, <code>quad-snd</code>) with streaming OGG/FLAC/WAV and DSP graphs</td>
+                <td>Built-in <code>ebiten/audio</code> supporting MP3, OGG, WAV, and custom PCM streams across desktop, mobile, and WebAssembly</td>
+              </tr>
+              <tr>
+                <td><strong>Ecosystem &amp; Production Readiness</strong></td>
+                <td>Wave 3 showcase validating Lin's composable package graph; early ecosystem, CPU-bound resolution</td>
+                <td>Production-proven commercial indie titles, rich editor/inspector plugins, shaders, physics (<code>rapier2d</code>, <code>avian</code>)</td>
+                <td>Production-proven 2D indie games (Steam/Switch/Mobile/Web), simple single-binary ergonomics, mature tooling</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Where <code>neon-survivor-2d</code> Shines</h2>
+        <ul>
+          <li><strong>Driver-free visual &amp; simulation regression:</strong> Because <code>src/core/</code> renders directly into a deterministic <code>960&times;540</code> <code>RGBA8888</code> buffer via <code>draw2d@0.2.2</code>, headless CI verifies both simulation hashes (<code>0x99016a1ca8c4dc58</code>) and 3 golden PNG frames (<code>max_ch_diff=1</code> LSB) without Xvfb, Mesa, or GPU drivers.</li>
+          <li><strong>Small, readable, composable package boundaries:</strong> Instead of hiding physics, flow fields, GUI, text rasterization, audio mixing, and replay encoding inside a monolithic C++ or engine black box, every subsystem is an inspectable pure-Lin package you can read and benchmark independently.</li>
+          <li><strong>Verified Native vs <code>wasm32-none</code> parity:</strong> The exact same <code>src/core/</code> compiles to native binaries and <code>wasm32-none</code> (zero libc/emscripten runtime), verified automatically by <code>node tests/wasm_smoke.mjs</code>.</li>
+        </ul>
+
+        <h2>When Rust or Go Is the Better Choice Today</h2>
+        <ul>
+          <li><strong>Choose Rust (Bevy / Macroquad)</strong> when you are shipping a commercial game needing GPU shaders, 10,000+ hardware-instanced sprites, 4K high-DPI rendering, gamepad/console SDKs, or deep third-party asset pipelines.</li>
+          <li><strong>Choose Go (Ebitengine)</strong> when you want a mature, battery-included 2D GPU sprite engine with a tiny API surface, instant cross-compilation to desktop/mobile/Steam, and battle-tested community support.</li>
+          <li><strong>Choose <code>neon-survivor-2d</code></strong> as a reference blueprint for deterministic Sans-IO game simulation in Lin, lockstep/replay-driven testing, zero-alloc software rendering, and cross-target <code>wasm32-none</code> architecture.</li>
+        </ul>
+
+        <div class="callout">
+          <strong>Next step:</strong> Walk through the exact <code>src/core/</code> data structures, <code>64&times;64</code> zero-alloc spatial grid, and 600-frame replay pipeline in the <a href="../../guides/fixed-timestep-ecs-2d/" style="color:var(--brand);font-weight:700;">Fixed-Timestep 2D ECS Guide &rarr;</a>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="brand" href="../../">
+            <img class="brand-logo" src="../../assets/neon-survivor-2d.svg" width="26" height="26" alt="">
+            <span class="brand-word">neon-survivor-2d</span>
+            <span class="brand-ver">v0.1.0</span>
+          </a>
+          <p style="margin-top:10px;">Wave 3 standalone 2D neon survivor showcase for the Lin Programming Language.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="../../">English Home</a></li>
+            <li><a href="../../zh/">中文主页</a></li>
+            <li><a href="../../guides/fixed-timestep-ecs-2d/">Fixed-Timestep 2D ECS Guide</a></li>
+            <li><a href="../../llms.txt">llms.txt</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Lin Forest Ecosystem</h4>
+          <ul>
+            <li><a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">Grove &middot; Standard Extension Kit</a></li>
+            <li><a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor &middot; Full-Stack Web Framework</a></li>
+            <li><a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn &middot; Self-Healing Archiver</a></li>
+            <li><a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin &middot; Lin Compiler</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Repository</h4>
+          <ul>
+            <li><a href="https://github.com/lin-community/neon-survivor-2d" target="_blank" rel="noopener noreferrer">GitHub &middot; neon-survivor-2d</a></li>
+            <li><a href="https://linlang-dev.github.io/packages/" target="_blank" rel="noopener noreferrer">Lin Package Registry</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>Apache-2.0 License &middot; Standalone Showcase (Lin &gt;= 0.22.0)</span>
+        <span>lin-community/neon-survivor-2d v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../../index.js"></script>
+</body>
+</html>

@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>neon-survivor-2d 0.1.0 · Fixed 60 Hz 2D Neon Survivor Showcase for Lin Programming Language</title>
+  <meta name="description" content="neon-survivor-2d 0.1.0 for the Lin Programming Language (Lin Lang): Wave 3 standalone 2D neon horde-survivor uniting 13 pure-Lin game packages at fixed 60 Hz with 1,339 peak entities, zero-alloc 960x540 rendering, and bit-for-bit Native vs WASM deterministic replay parity.">
+  <link rel="canonical" href="https://lin-community.github.io/neon-survivor-2d/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/neon-survivor-2d/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/neon-survivor-2d/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/neon-survivor-2d/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="llms.txt">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="neon-survivor-2d · Lin Programming Language">
+  <meta property="og:title" content="neon-survivor-2d 0.1.0 · Fixed 60 Hz 2D Neon Survivor for Lin Lang">
+  <meta property="og:description" content="13 pure-Lin game packages, 1,339 peak entities, 1.82 ms/frame headless replay, 3.69x zero-alloc 960x540 software render, and bit-for-bit Native vs wasm32-none FNV-1a parity.">
+  <meta property="og:url" content="https://lin-community.github.io/neon-survivor-2d/">
+  <meta property="og:image" content="https://lin-community.github.io/neon-survivor-2d/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="neon-survivor-2d 0.1.0 · 2D Neon Survivor Showcase for Lin Programming Language">
+  <meta name="twitter:description" content="Fixed 60 Hz ECS horde survivor uniting 13 pure-Lin packages: 1,339 peak entities, 0 B/frame 960x540 render, 600-frame LREP replay, and Native = WASM hash parity.">
+  <meta name="twitter:image" content="https://lin-community.github.io/neon-survivor-2d/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "neon-survivor-2d",
+    "alternateName": "neon-survivor-2d for Lin Programming Language",
+    "applicationCategory": "GameApplication",
+    "operatingSystem": "Linux, macOS, Windows, WebAssembly",
+    "programmingLanguage": "Lin",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "softwareVersion": "0.1.0",
+    "codeRepository": "https://github.com/lin-community/neon-survivor-2d",
+    "url": "https://lin-community.github.io/neon-survivor-2d/",
+    "description": "Wave 3 standalone 2D high-density neon survivor showcase uniting 13 pure-Lin game packages with zero-SDL native window and wasm32-none dual targets."
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="assets/neon-survivor-2d.svg">
+  <link rel="preload" href="assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("lin-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      if (q === "light" || q === "dark") theme = q;
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="index.css">
+</head>
+<body>
+  <a class="skip" href="#explorer">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img class="brand-logo" src="assets/neon-survivor-2d.svg" width="30" height="30" alt="">
+        <span class="brand-word">neon-survivor-2d</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="Primary">
+        <a href="#explorer">Budget Explorer</a>
+        <a href="#architecture">13-Pkg Stack</a>
+        <a href="#benchmarks">Baselines</a>
+        <a href="vs/vampire-survivors-clones-rust-go/">vs Rust &amp; Go</a>
+        <a href="guides/fixed-timestep-ecs-2d/">ECS Guide</a>
+        <a href="llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-btn" href="zh/" aria-label="Switch to Chinese">中文</a>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle color theme">
+          <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>
+          <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></svg>
+        </button>
+        <a class="icon-btn" href="https://github.com/lin-community/neon-survivor-2d" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>
+        </a>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="container hero-grid">
+        <div>
+          <div class="badge-row">
+            <span class="pill pill-accent"><span class="pulse-dot" aria-hidden="true"></span>v0.1.0 &middot; Wave 3 Standalone Showcase</span>
+            <span class="pill">Lin &ge; 0.22.0 &middot; Apache-2.0 &middot; Dual Native + WASM</span>
+          </div>
+          <h1 id="heroTitle">Fixed 60 Hz 2D Neon Survivor in Pure Lin.</h1>
+          <p class="hero-lead">
+            <strong>neon-survivor-2d</strong> is a Wave 3 flagship game showcase for the <strong>Lin Programming Language</strong> uniting <strong>13 pure-Lin game packages</strong> — sparse-set ECS, Dijkstra flow fields, 2D raycast &amp; AABB physics, zero-alloc <code>960&times;540</code> software rendering, procedural stereo audio, and deterministic 600-frame <code>LREP</code> replays that match bit-for-bit between Native desktop and <code>wasm32-none</code>.
+          </p>
+          <div class="hero-actions">
+            <a class="btn primary" href="#explorer">Explore Entity Budget</a>
+            <a class="btn secondary" href="guides/fixed-timestep-ecs-2d/">Fixed-Timestep ECS Guide</a>
+            <button class="cmd-chip" type="button" data-copy="lin run cmd/headless -- --verify-golden" aria-label="Copy verify command">
+              <span>$ lin run cmd/headless -- --verify-golden</span>
+              <span class="copied-tag" data-copy-label>Copy</span>
+            </button>
+          </div>
+          <div class="kpi-strip" aria-label="Verified stress_600.lrep metrics">
+            <div class="kpi-card">
+              <div class="kpi-val">1,339</div>
+              <div class="kpi-lbl">Peak Active Entities (600f)</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-val">1.82 ms</div>
+              <div class="kpi-lbl">Avg Frame Time (Headless)</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-val">3.69x / 0 B</div>
+              <div class="kpi-lbl">960&times;540 Render (1.3 ms)</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-val">Bit-Exact</div>
+              <div class="kpi-lbl">Native = WASM FNV-1a Hash</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="code-win" aria-label="Quickstart GameEngine example">
+          <div class="code-head">
+            <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span>src/core/engine.lin &middot; Sans-IO 60 Hz Loop</span>
+            <button class="code-copy" type="button" data-copy-target="heroCode">Copy</button>
+          </div>
+          <pre class="code-pre" id="heroCode"><code>import src
+import src.core
+
+pub fun RunDeterministicTick() -> U64 ! String {
+  // Embedded 64x64 Tiled arena + Apache-2.0 HUD TTF subset
+  let eng = try core.GameEngine.New(
+    core.STRESS_SEED,
+    src.ARENA_MAP_JSON,
+    src.HUD_FONT_TTF,
+    true, // stressMode ramps past 1,000+ entities
+  )
+  var f: I64 = 0
+  for f &lt; core.STRESS_FRAMES {
+    eng.Step() // Fixed 1/60s dt + 735 stereo PCM frames
+    f += 1
+  }
+  // 0x99016a1ca8c4dc58 on both Native &amp; wasm32-none
+  .Ok(eng.StateHash())
+}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="explorer" aria-labelledby="explorerTitle">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Interactive Showcase Proof</div>
+          <h2 id="explorerTitle">Fixed-Timestep Wave &amp; ECS Entity Budget Explorer</h2>
+          <p>
+            Grounded directly in <code>src/core/config.lin</code> and <code>src/core/spawn_ai.lin</code>. Select a wave stage, enemy count, weapon loadout, and fixed-step rate to inspect ECS pool saturation, tick headroom scaled from the verified <code>aarch64-macos</code> baseline, <code>64&times;64</code> spatial-grid collision pruning, and a copyable CLI command.
+          </p>
+        </div>
+
+        <div class="explorer-grid" id="budgetExplorer">
+          <div class="panel">
+            <h3>Simulation Profile &amp; Caps</h3>
+            <div class="preset-row" role="group" aria-label="Simulation presets">
+              <button class="preset-btn" type="button" data-preset="opening">Wave 1 Opening</button>
+              <button class="preset-btn" type="button" data-preset="midwave">Wave 5 Horde</button>
+              <button class="preset-btn active" type="button" data-preset="stress600">Stress 600 (Verified)</button>
+              <button class="preset-btn" type="button" data-preset="ceiling">Hard Cap Ceiling</button>
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label for="expStage">Wave / Replay Stage</label>
+                <select id="expStage">
+                  <option value="wave1">Wave 1 (48 + 1&times;32 = 80)</option>
+                  <option value="wave3">Wave 3 (48 + 3&times;32 = 144)</option>
+                  <option value="wave5">Wave 5 (48 + 5&times;32 = 208)</option>
+                  <option value="stress600" selected>Stress 600 (frame 599 = 650)</option>
+                  <option value="ceiling">MAX_ENEMIES Ceiling (720)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="expWeapon">Weapon Loadout</label>
+                <select id="expWeapon">
+                  <option value="auto-bolt">Auto-Bolt (3f CD / 20/s)</option>
+                  <option value="bolt-nova">Bolt + Pulse Nova (175 px AoE)</option>
+                  <option value="stress-barrage" selected>Stress 6-Way Barrage (250+)</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label for="expEnemies">
+                  <span>Active Enemies (<code>MAX_ENEMIES = 720</code>)</span>
+                  <strong id="expEnemiesVal">650 / 720</strong>
+                </label>
+                <input id="expEnemies" type="range" min="48" max="720" step="2" value="650">
+              </div>
+              <div class="field">
+                <label for="expHz">Fixed-Step Rate (Hz)</label>
+                <select id="expHz">
+                  <option value="30">30 Hz (33.33 ms budget)</option>
+                  <option value="60" selected>60 Hz (16.67 ms · Canonical)</option>
+                  <option value="120">120 Hz (8.33 ms budget)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="expTarget">CLI Run Target</label>
+                <select id="expTarget">
+                  <option value="headless-golden" selected>Headless 600f + Golden PNG</option>
+                  <option value="wasm-smoke">WASM Build + Hash Parity</option>
+                  <option value="desktop-mock">Zero-SDL Desktop (OpenMock)</option>
+                  <option value="bench-suite">Serial Benchmark Suite</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="meter-list" aria-label="ECS pool saturation">
+              <div class="meter-row">
+                <div class="meter-top"><span>Enemies (<code>EnemyTag</code>)</span><code id="lblEnemies">650 / 720</code></div>
+                <div class="meter-track"><div class="meter-fill magenta" id="barEnemies" style="width:90%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>Projectiles (<code>ProjTag</code>)</span><code id="lblProjs">283 / 320</code></div>
+                <div class="meter-track"><div class="meter-fill" id="barProjs" style="width:88%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>XP Gems (<code>GemTag</code> + <code>Body.sleeping</code>)</span><code id="lblGems">233 / 256</code></div>
+                <div class="meter-track"><div class="meter-fill violet" id="barGems" style="width:91%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>Ring-Buffer Particles (0-alloc)</span><code id="lblParts">119 / 256</code></div>
+                <div class="meter-track"><div class="meter-fill emerald" id="barParts" style="width:46%"></div></div>
+              </div>
+            </div>
+
+            <div class="posture-badges" id="expBadges"></div>
+          </div>
+
+          <div>
+            <div class="stat-tiles">
+              <div class="stat-tile">
+                <div class="stat-tile-val" id="expTotalVal">1,286</div>
+                <div class="stat-tile-lbl">Active ECS Entities</div>
+                <div class="stat-tile-sub" id="expTotalSub">~149 sleeping gems &middot; 1,553 cap</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-tile-val" id="expTickVal">2.63 / 16.67 ms</div>
+                <div class="stat-tile-lbl">Est. Step + Render / Budget</div>
+                <div class="stat-tile-sub" id="expTickSub">84% headroom &middot; 735 PCM/tick</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-tile-val" id="expGridVal">404 vs 183,950</div>
+                <div class="stat-tile-lbl">3&times;3 Grid vs Naive O(P&times;E)</div>
+                <div class="stat-tile-sub" id="expGridSub">3x3 grid prunes -99.8% (0 B alloc)</div>
+              </div>
+            </div>
+
+            <div class="code-win">
+              <div class="code-head">
+                <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                <span>Copyable CLI Verification Command</span>
+                <button class="code-copy" type="button" data-copy-target="expCmdOut">Copy</button>
+              </div>
+              <pre class="code-pre" id="expCmdOut"><code># Matches verified stress_600.lrep frame-599 baseline (stateHash=0x99016a1ca8c4dc58)
+lin fetch . &amp;&amp; lin test --no-cache --race -v .
+lin run cmd/headless -- --verify-golden</code></pre>
+            </div>
+
+            <div class="callout">
+              <strong>Baseline note:</strong> Tick estimates scale transparently from serial <code>aarch64-macos</code> measurements (<code>BenchStep1000Entities = 1.3 ms</code>, <code>BenchRender960x540 = 1.3 ms</code>, <code>BenchFlowFieldRebuild = 477.8 us</code>). The <strong>Stress 600</strong> preset displays exact observed frame-599 counts from <code>stress_600.lrep</code> (<code>activeEntities=1286</code>, <code>peakEntities=1339</code>).
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="architecture" aria-labelledby="archTitle">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Sans-IO Architecture &amp; Dual Targets</div>
+          <h2 id="archTitle">13 Pure-Lin Game Packages Under One Deterministic Core</h2>
+          <p>
+            Every simulation and software-rendering module in <code>src/core/</code> avoids OS clocks, FFI, and SDL. Platform shells sit strictly at the edges: <code>cmd/desktop</code> isolates <code>window@0.1.0</code>, <code>src/client/main.lin</code> exports linear-memory buffers to <code>wasm32-none</code>, and <code>cmd/headless</code> drives CI golden PNG regression.
+          </p>
+        </div>
+
+        <div class="card-grid" style="margin-bottom:24px;">
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </div>
+            <h3>Sparse-Set ECS &amp; Zero-Alloc Grid</h3>
+            <p>Six typed <code>ecs.Storage</code> pools (<code>Pos</code>, <code>Vel</code>, <code>Hp</code>, <code>EnemyTag</code>, <code>ProjTag</code>, <code>GemTag</code>) pair with a flat <code>64&times;64</code> tile index (<code>cellHead[4096]</code> cleared via <code>mem.Set</code>) for <code>O(1)</code> 3&times;3 neighborhood projectile hit resolution.</p>
+            <div class="card-meta">src/core/state.lin &middot; spawn_ai.lin</div>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="5"/></svg>
+            </div>
+            <h3>FlowField + Raycast2d + Sleeping</h3>
+            <p>Single-target Dijkstra <code>FlowField</code> steers 650+ enemies around Tiled walls without per-entity A*. Fast bolts run <code>World2d.Raycast</code> against static wall AABBs, Pulse Nova sweeps <code>World2d.QueryAabb</code>, and settled XP gems sleep in <code>physics2d</code>.</p>
+            <div class="card-meta">src/core/map_flow.lin &middot; physics2d &ge;0.1.3</div>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M9 10h6M9 14h4"/></svg>
+            </div>
+            <h3>Zero-Alloc Software Render &amp; Audio</h3>
+            <p>Pre-baked <code>2048&times;2048</code> arena map blits directly via <code>draw2d.BlitRgbaBuffer</code>. <code>gui@0.2.1</code> renders the <code>MidnightDark</code> telemetry overlay with zero steady-state allocations, while <code>audio-mixer</code> synthesizes <code>735</code> soft-clipped stereo PCM frames per tick.</p>
+            <div class="card-meta">src/core/renderer.lin &middot; audio_synth.lin</div>
+          </article>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Package</th>
+                <th>Constraint</th>
+                <th>Role in <code>neon-survivor-2d</code></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>lin-community/ecs</code></td><td><code>&gt;=0.1.3</code></td><td>Sparse-set component storages (<code>Pos</code>, <code>Vel</code>, <code>Hp</code>, <code>EnemyTag</code>, <code>ProjTag</code>, <code>GemTag</code>) &amp; <code>CommandBuffer</code></td></tr>
+              <tr><td><code>lin-community/physics2d</code></td><td><code>&gt;=0.1.3</code></td><td>Static AABB walls, <code>World2d.Raycast</code> anti-tunneling, <code>World2d.QueryAabb</code> Pulse Nova, <code>Body.sleeping</code> XP gems</td></tr>
+              <tr><td><code>lin-community/pathfinding</code></td><td><code>&gt;=0.1.3</code></td><td>Single-target Dijkstra <code>FlowField</code> rebuilt every 15 frames or tile transition via <code>PathWorkspace</code></td></tr>
+              <tr><td><code>lin-community/tilemap</code></td><td><code>&gt;=0.1.2</code></td><td>Embedded <code>64&times;64</code> orthogonal Tiled JSON arena (<code>assets/arena_64x64.json</code>, 17.9 KB)</td></tr>
+              <tr><td><code>lin-community/anim</code></td><td><code>&gt;=0.1.2</code></td><td><code>Tween</code> &amp; <code>ApplyEasing</code> for hit-flash bounce, XP magnet pull, wave banner, and nova ring</td></tr>
+              <tr><td><code>lin-community/draw2d</code></td><td><code>&gt;=0.2.2</code></td><td><code>960&times;540</code> <code>RGBA8888</code> canvas, static map <code>BlitRgbaBuffer</code>, anti-aliased neon layers</td></tr>
+              <tr><td><code>lin-community/font</code> &amp; <code>text</code></td><td><code>&gt;=0.1.6</code> / <code>&gt;=0.1.2</code></td><td>Embedded Apache-2.0 TrueType subset (42.2 KB, ASCII + 208 CJK glyphs); <code>GlyphAtlas</code> on native, direct <code>RasterWorkspace</code> on <code>wasm32-none</code></td></tr>
+              <tr><td><code>lin-community/gui</code></td><td><code>&gt;=0.2.1</code></td><td>Immediate-mode <code>UiContext</code> <code>MidnightDark</code> real-time telemetry panel (<code>248&times;264</code>)</td></tr>
+              <tr><td><code>lin-community/audio-mixer</code> &amp; <code>audio</code></td><td><code>&gt;=0.1.3</code> / <code>&gt;=0.1.8</code></td><td><code>44,100 Hz</code> stereo procedural SFX (5 synthesized waveforms, <code>735</code> frames/tick, <code>SetSoftClip(true)</code>)</td></tr>
+              <tr><td><code>lin-community/input</code> &amp; <code>replay</code></td><td><code>&gt;=0.1.2</code></td><td>Deterministic action state machine + 600-frame <code>LREP</code> binary replay with CRC32</td></tr>
+              <tr><td><code>lin-community/image</code> &amp; <code>window</code></td><td><code>&gt;=0.2.3</code> / <code>&gt;=0.1.0</code></td><td>Golden PNG verification in <code>cmd/headless</code>; zero-SDL desktop window isolated in <code>cmd/desktop/lin.toml</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="benchmarks" aria-labelledby="benchTitle">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Verified Baselines &amp; Determinism</div>
+          <h2 id="benchTitle">Measured Performance &amp; 600-Frame Golden Parity</h2>
+          <p>
+            Historical serial baseline on an idle <code>aarch64-macos</code> machine (<code>Lin 0.21.3</code>, <code>lin bench . --samples 5 --time 200ms</code>; the <code>0.22.0</code> update additionally clears the <code>64&times;64</code> enemy grid via <code>mem.Set</code>).
+          </p>
+        </div>
+
+        <div class="table-wrap" style="margin-bottom:20px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Benchmark</th>
+                <th class="num">Before</th>
+                <th class="num">After</th>
+                <th class="num">Speedup</th>
+                <th>Allocs / op (Before &rarr; After)</th>
+                <th>Workload</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>BenchStep1000Entities</code></td>
+                <td class="num">1.3 ms</td>
+                <td class="num">1.3 ms</td>
+                <td class="num">1.00x</td>
+                <td>11.3 KB / 5 &rarr; 11.5 KB / 5</td>
+                <td>Fixed 60 Hz simulation step at 1,000+ active entities</td>
+              </tr>
+              <tr>
+                <td><code>BenchRender960x540</code></td>
+                <td class="num">4.8 ms</td>
+                <td class="num">1.3 ms</td>
+                <td class="num delta-good">3.69x</td>
+                <td>290.7 KB / 169 &rarr; <strong class="delta-good">0 B / 0</strong></td>
+                <td>Direct <code>GlyphAtlas</code> blit, zero-alloc telemetry fast path, redundant <code>ClearAll</code> skipped</td>
+              </tr>
+              <tr>
+                <td><code>BenchFlowFieldRebuild</code></td>
+                <td class="num">535.5 us</td>
+                <td class="num">477.8 us</td>
+                <td class="num delta-good">1.12x</td>
+                <td>0 B / 0 &rarr; 0 B / 0</td>
+                <td><code>64&times;64</code> single-target Dijkstra flow field rebuild</td>
+              </tr>
+              <tr>
+                <td><code>BenchHashState64</code></td>
+                <td class="num">44.3 us</td>
+                <td class="num">38.3 us</td>
+                <td class="num delta-good">1.16x</td>
+                <td>0 B / 0 &rarr; 0 B / 0</td>
+                <td>Quantized deterministic <code>FNV-1a 64-bit</code> state hash</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card-grid two">
+          <article class="card">
+            <h3>600-Frame <code>stress_600.lrep</code> Headless Replay</h3>
+            <p>
+              Running <code>lin run cmd/headless -- --verify-golden</code> completed 600 fixed-step frames in <strong>1093.887 ms</strong> (~<strong>1.82 ms/frame</strong>), reaching <code>activeEntities=1286</code> and <code>peakEntities=1339</code> (<code>enemies=650</code>, <code>projectiles=283</code>, <code>gems=233</code>, <code>particles=119</code>), with <code>sleepingBodies=149</code>, <code>flowRebuilds=92</code>, and <code>raycastHits=585</code>.
+            </p>
+            <div class="card-meta">stateHash = 0x99016a1ca8c4dc58 &middot; 3/3 golden PNGs (max_ch_diff=1 LSB)</div>
+          </article>
+
+          <article class="card">
+            <h3>Honest Showcase Boundaries</h3>
+            <p>
+              This showcase uses a CPU software renderer (<code>draw2d</code>) rather than GPU shaders so golden PNG and <code>wasm32-none</code> regression stay driver-independent. On single-threaded <code>wasm32-none</code>, <code>hud_text_wasm.lin</code> bypasses <code>text.GlyphAtlas</code> (which requires threads) using <code>@file:When(!BuildTarget.HAS_THREADS)</code>. The embedded 42.2 KB TTF uses stylized deterministic strokes; swap any SIL OFL CJK font for production typography.
+            </p>
+            <div class="card-meta">Standalone showcase &middot; Not registered in linlang-dev/packages</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" aria-labelledby="deepTitle">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Deep Dives &amp; Comparisons</div>
+          <h2 id="deepTitle">Architecture Guides &amp; Honest Ecosystem Comparisons</h2>
+        </div>
+
+        <div class="link-cards">
+          <a class="link-card" href="vs/vampire-survivors-clones-rust-go/">
+            <div>
+              <h3>neon-survivor-2d (Lin) vs Rust Bevy/Macroquad &amp; Go Ebitengine</h3>
+              <p>An engineering comparison across fixed-timestep determinism, zero-SDL software rendering vs GPU pipelines, WASM parity, compile-time boundaries, and ecosystem maturity.</p>
+            </div>
+            <span class="link-card-cta">Read comparison &rarr;</span>
+          </a>
+
+          <a class="link-card" href="guides/fixed-timestep-ecs-2d/">
+            <div>
+              <h3>Guide: Fixed-Timestep 2D ECS, Spatial Grids &amp; Headless Replay</h3>
+              <p>Hands-on walkthrough of <code>GameEngine.Step</code>, sparse-set storages, the <code>64&times;64</code> zero-alloc collision grid, Dijkstra <code>FlowField</code>, and 600-frame <code>LREP</code> golden verification.</p>
+            </div>
+            <span class="link-card-cta">Read hands-on guide &rarr;</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="brand" href="#top">
+            <img class="brand-logo" src="assets/neon-survivor-2d.svg" width="26" height="26" alt="">
+            <span class="brand-word">neon-survivor-2d</span>
+            <span class="brand-ver">v0.1.0</span>
+          </a>
+          <p style="margin-top:10px;">Wave 3 standalone 2D neon horde-survivor showcase uniting 13 pure-Lin game packages for the Lin Programming Language.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="zh/">中文主页</a></li>
+            <li><a href="vs/vampire-survivors-clones-rust-go/">vs Rust Bevy &amp; Go Ebitengine</a></li>
+            <li><a href="guides/fixed-timestep-ecs-2d/">Fixed-Timestep 2D ECS Guide</a></li>
+            <li><a href="llms.txt">llms.txt (AI Reference)</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Lin Forest Ecosystem</h4>
+          <ul>
+            <li><a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">Grove &middot; Standard Extension Kit</a></li>
+            <li><a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor &middot; Full-Stack Web Framework</a></li>
+            <li><a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn &middot; Self-Healing Archiver</a></li>
+            <li><a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin &middot; Lin Compiler</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Repository</h4>
+          <ul>
+            <li><a href="https://github.com/lin-community/neon-survivor-2d" target="_blank" rel="noopener noreferrer">GitHub &middot; neon-survivor-2d</a></li>
+            <li><a href="https://linlang-dev.github.io/packages/" target="_blank" rel="noopener noreferrer">Lin Package Registry</a></li>
+            <li><a href="https://github.com/lin-community/awesome-lin" target="_blank" rel="noopener noreferrer">awesome-lin</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>Apache-2.0 License &middot; Standalone Showcase (Lin &gt;= 0.22.0) &middot; Zero External CDN</span>
+        <span>lin-community/neon-survivor-2d v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="index.js"></script>
+</body>
+</html>

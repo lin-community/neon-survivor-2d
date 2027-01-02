@@ -1,0 +1,64 @@
+# neon-survivor-2d (v0.1.0) — Lin Programming Language Showcase
+
+> Wave 3 standalone 2D neon horde-survivor showcase uniting 13 pure-Lin game packages (plus `image` for golden PNG verification and `window` isolated in `cmd/desktop`) at fixed 60 Hz with 1,000+ active entities, dual Native + WASM targets, and bit-for-bit deterministic replay parity.
+
+- Site: https://lin-community.github.io/neon-survivor-2d/
+- Chinese Site: https://lin-community.github.io/neon-survivor-2d/zh/
+- Repository: https://github.com/lin-community/neon-survivor-2d
+- Version: 0.1.0 (requires Lin >= 0.22.0)
+- License: Apache-2.0
+- Registry Status: Standalone Wave 3 showcase repository (NOT registered in `linlang-dev/packages`).
+
+## Architecture Overview
+
+- `src/core/`: Sans-IO deterministic `GameEngine` (zero `std.ffi`, zero SDL, zero OS clocks, zero runtime disk/network IO).
+  - `config.lin`: Fixed `60 Hz` timestep (`16.667 ms`), `960x540` `RGBA8888` viewport, `64x64` tiles (`32 px`, `2048x2048` world), entity caps (`MAX_ENEMIES=720`, `MAX_PROJECTILES=320`, `MAX_GEMS=256`, `MAX_PARTICLES=256`, `MAX_FLOATING_TEXTS=64`), audio (`44,100 Hz` stereo, `735` frames/tick), `MidnightDark` color tokens.
+  - `state.lin`: Sparse-set ECS storages (`Pos`, `Vel`, `Hp`, `EnemyTag`, `ProjTag`, `GemTag`), fixed-size particle & floating-text ring buffers, flat `64x64` spatial grid (`cellHead[4096]`, `enemyNext[720]`, `enemySlotEnt[720]`), and quantized `FNV-1a 64-bit` `HashState64`.
+  - `engine.lin`: Fixed-timestep `Step()` loop (WASD movement, auto-fire bolts every 3 frames, Space Pulse Nova every 90 frames, FlowField rebuild, wave spawner, AI steering, projectile raycast + spatial hit resolution, `physics2d.Step`, XP gem magnet & sleeping, procedural audio mixing, and `BuildStress600Replay`).
+  - `spawn_ai.lin`: Wave spawner (`wave = 1 + frameIndex / 150`, `48 + wave * 32` normal ramp or 600-frame `stressMode` ramp to 1,000+ entities), `TriggerPulseNova` (`World2d.QueryAabb`, 175 px radius), `RebuildEnemyGrid` (`mem.Set` zero-alloc clear), `UpdateProjectiles` (`World2d.Raycast` wall anti-tunneling + `3x3` tile grid lookup), `UpdateGems` (`Body.sleeping` + `anim.ApplyEasing` magnet).
+  - `map_flow.lin`: Embedded `64x64` Tiled JSON arena (`assets/arena_64x64.json`, 17.9 KB), static AABB wall bodies in `physics2d`, single-target Dijkstra `FlowField` rebuilt every 15 frames or tile transition.
+  - `renderer.lin` & `hud_gui.lin` & `hud_text_{atlas,wasm}.lin`: Pre-baked `2048x2048` arena map blitted via `draw2d.BlitRgbaBuffer`, zero-alloc `gui@0.2.1` `MidnightDark` telemetry overlay, and dual-target CJK+ASCII HUD text (`text.GlyphAtlas` on threaded native targets; `font.RasterWorkspace` + `RasterizeGlyphInto` via `@file:When(!BuildTarget.HAS_THREADS)` on `wasm32-none`).
+  - `audio_synth.lin`: Procedural `audio.AudioBuffer` waveforms (laser, hit, gem, level-up chord, pulse nova) mixed through `audio-mixer` (`44,100 Hz` stereo, `maxVoices=32`, `SetSoftClip(true)`).
+- `cmd/headless/main.lin`: 600-frame `LREP` deterministic replay runner (`tests/replays/stress_600.lrep`) and 3-frame golden PNG verifier (`tests/golden/frame_{0000,0300,0599}.png`).
+- `src/client/main.lin` + `web/`: `wasm32-none` linear-memory `RGBA8888` + Web Audio PCM ring buffer export bridge (`tests/wasm_smoke.mjs` verifies bit-for-bit `stateHash` parity with Native).
+- `cmd/desktop/`: Zero-SDL native desktop runner using `window >= 0.1.0` (`Window.OpenMock` verified in headless CI).
+
+## Verified Performance Baselines (`aarch64-macos`, serial `lin bench . --samples 5 --time 200ms`)
+
+- `BenchStep1000Entities`: `1.3 ms` (`11.5 KB / 5 allocs`) at 1,000+ active entities
+- `BenchRender960x540`: `1.3 ms` (`0 B / 0 allocs`, `3.69x` faster than `4.8 ms` / `290.7 KB / 169 allocs` before optimization)
+- `BenchFlowFieldRebuild`: `477.8 us` (`0 B / 0 allocs`, `1.12x` speedup)
+- `BenchHashState64`: `38.3 us` (`0 B / 0 allocs`, `1.16x` speedup)
+- 600-frame `stress_600.lrep` headless replay (`cmd/headless -- --verify-golden`):
+  - Total elapsed: `1093.887 ms` (~`1.82 ms/frame`)
+  - Entities: `activeEntities=1286`, `peakEntities=1339` (`enemies=650`, `projectiles=283`, `gems=233`, `particles=119`)
+  - Physics & AI: `sleepingBodies=149`, `flowRebuilds=92`, `raycastHits=585`
+  - Determinism: `stateHash=0x99016a1ca8c4dc58`, 3/3 golden PNGs passed (`over2=0`, `max_ch_diff=1` LSB), bit-for-bit Native = `wasm32-none` parity.
+
+## Quickstart Commands
+
+```bash
+lin fetch .
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+lin test --no-cache --race -v .
+lin run cmd/headless -- --verify-golden
+lin build src/client --target wasm32-none -o web/site/build/engine.wasm
+node tests/wasm_smoke.mjs
+cd cmd/desktop && lin fetch . && lin check --deny-warnings . && lin test --no-cache -v .
+```
+
+## Honest Showcase Boundaries
+
+- Software CPU renderer (`draw2d` `960x540` `RGBA8888`) rather than hardware GPU shaders — chosen intentionally so headless golden PNG verification and `wasm32-none` parity work identically without OpenGL/WebGPU drivers.
+- Self-authored Apache-2.0 vector font subset (`assets/hud_subset.ttf`, 42.2 KB) covers ASCII + 208 HUD Chinese characters for zero-license offline reproducibility; swap any SIL OFL CJK TTF for production typography.
+- `text@0.1.2` `GlyphAtlas` requires `BuildTarget.HAS_THREADS`, so `wasm32-none` uses direct `font.RasterWorkspace` rasterization via `@file:When(!BuildTarget.HAS_THREADS)`.
+- `RebuildEnemyGrid` uses a single bounded `fixed`/`unsafe` `mem.Set` call to zero-fill `cellHead` (`4,096` `I32`s), and `src/client/main.lin` uses `@file:Unsafe` solely for WASM linear-memory export pointers.
+
+## Pages
+
+- Home (EN): https://lin-community.github.io/neon-survivor-2d/
+- Home (ZH): https://lin-community.github.io/neon-survivor-2d/zh/
+- Comparison vs Rust Bevy/Macroquad & Go Ebitengine: https://lin-community.github.io/neon-survivor-2d/vs/vampire-survivors-clones-rust-go/
+- Guide to Fixed-Timestep 2D ECS, Spatial Grid & Deterministic Replay: https://lin-community.github.io/neon-survivor-2d/guides/fixed-timestep-ecs-2d/

@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Guide: Fixed-Timestep 2D ECS, Spatial Grids &amp; Headless Replay · neon-survivor-2d (Lin Lang)</title>
+  <meta name="description" content="Hands-on engineering guide to neon-survivor-2d 0.1.0 for the Lin Programming Language: fixed 60 Hz simulation loop, sparse-set ECS pools, 64x64 zero-alloc spatial grid, Dijkstra FlowField, weapon systems, and deterministic 600-frame LREP headless verification.">
+  <link rel="canonical" href="https://lin-community.github.io/neon-survivor-2d/guides/fixed-timestep-ecs-2d/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="neon-survivor-2d · Lin Programming Language">
+  <meta property="og:title" content="Fixed-Timestep 2D ECS, Spatial Grids &amp; Deterministic Replay in Lin">
+  <meta property="og:description" content="Deep dive into neon-survivor-2d src/core/: 60 Hz GameEngine.Step, sparse-set ECS storages, 64x64 spatial grid, FlowField steering, and bit-exact Native vs WASM replays.">
+  <meta property="og:url" content="https://lin-community.github.io/neon-survivor-2d/guides/fixed-timestep-ecs-2d/">
+  <meta property="og:image" content="https://lin-community.github.io/neon-survivor-2d/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Fixed-Timestep 2D ECS &amp; Deterministic Replay Guide · neon-survivor-2d">
+  <meta name="twitter:description" content="How neon-survivor-2d sustains 1,339 peak entities at 1.82 ms/frame with 0-alloc rendering and Native = WASM FNV-1a parity.">
+  <meta name="twitter:image" content="https://lin-community.github.io/neon-survivor-2d/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Fixed-Timestep 2D ECS, Zero-Alloc Spatial Grids, and Deterministic Headless Replay in Lin",
+    "description": "Hands-on technical walkthrough of neon-survivor-2d's fixed 60 Hz simulation, sparse-set entity pools, wave spawner, and 600-frame LREP verification.",
+    "url": "https://lin-community.github.io/neon-survivor-2d/guides/fixed-timestep-ecs-2d/",
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "neon-survivor-2d",
+      "softwareVersion": "0.1.0",
+      "programmingLanguage": "Lin",
+      "codeRepository": "https://github.com/lin-community/neon-survivor-2d"
+    }
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../../assets/neon-survivor-2d.svg">
+  <link rel="preload" href="../../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("lin-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      if (q === "light" || q === "dark") theme = q;
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img class="brand-logo" src="../../assets/neon-survivor-2d.svg" width="30" height="30" alt="">
+        <span class="brand-word">neon-survivor-2d</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="Primary">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../vs/vampire-survivors-clones-rust-go/">vs Rust &amp; Go</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle color theme">
+          <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>
+          <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></svg>
+        </button>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="subpage-main">
+    <div class="container">
+      <article class="subpage-article">
+        <div class="subpage-crumb">
+          <a href="../../">neon-survivor-2d</a>
+          <span>/</span>
+          <span>Guide</span>
+        </div>
+        <h1>Fixed-Timestep 2D ECS, Spatial Grids &amp; Deterministic Replay</h1>
+        <p class="subpage-lead">
+          A source-grounded walkthrough of how <code>neon-survivor-2d</code> v0.1.0 sustains <strong>1,339 peak entities</strong> at <strong>1.82 ms/frame</strong> in headless replay, renders <code>960&times;540</code> at <strong>0 B / 0 allocs</strong>, and guarantees bit-for-bit <code>FNV-1a 64-bit</code> parity across Native and <code>wasm32-none</code>.
+        </p>
+
+        <h2>1. Fixed 60 Hz Simulation Loop (<code>src/core/engine.lin</code>)</h2>
+        <p>
+          <code>GameEngine.Step()</code> never reads a wall clock. Every invocation advances simulation time by the exact constant <code>FIXED_DT_SEC = 1.0 / 60.0</code> (<code>FIXED_DT_MS = 1000.0 / 60.0</code>) and mixes exactly <code>AUDIO_FRAMES_PER_TICK = 735</code> stereo samples (<code>44,100 / 60</code>). Platform runners (<code>cmd/desktop</code>, <code>src/client/main.lin</code>, <code>cmd/headless</code>) own the outer frame pacing or replay stepping.
+        </p>
+        <div class="code-win">
+          <div class="code-head">
+            <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span>src/core/engine.lin &middot; Deterministic Tick Order</span>
+            <button class="code-copy" type="button" data-copy-target="guideStep">Copy</button>
+          </div>
+          <pre class="code-pre" id="guideStep"><code>// Exact per-tick pipeline inside GameEngine.Step()
+// 1. Player movement &amp; tile walkability clamp + smooth camera follow
+// 2. Ability cooldowns: Space triggers Pulse Nova (90f CD, 175 px QueryAabb)
+// 3. Auto-fire neon bolts along aim vector every PLAYER_FIRE_COOLDOWN = 3 frames
+MaybeRebuildFlow(var st)          // Rebuild Dijkstra FlowField every 15f or tile crossing
+UpdateSpawner(var st)             // Ramp wave enemies, stress gems, particles &amp; barrage
+UpdateEnemies(var st, dt)         // Steer via FlowField.DirectionAt + RebuildEnemyGrid
+UpdateProjectiles(var st, dt)     // World2d.Raycast walls + 3x3 spatial grid hit check
+_ = st.phys.Step(FIXED_DT_MS)     // physics2d fixed step (allowSleeping = true)
+UpdateGems(var st, dt)            // anim.ApplyEasing magnet pull + XP/level-up + sleep count
+UpdateParticles(var st, dt)       // Zero-alloc fixed ring buffer (256 slots)
+UpdateFloatingTexts(var st, dt)   // Zero-alloc fixed ring buffer (64 slots)
+self.lastAudio = StepAudioFrame(var self.synth, var st) // 735 stereo PCM frames
+self.inputState.EndFrame()
+st.frameIndex += 1</code></pre>
+        </div>
+
+        <h2>2. Sparse-Set ECS Pools &amp; Fixed Caps (<code>src/core/state.lin</code>)</h2>
+        <p>
+          Rather than heap-allocating polymorphic game objects, <code>GameEngine.New</code> pre-sizes six sparse-set <code>ecs.Storage</code> pools plus fixed-capacity ring buffers for ephemeral FX:
+        </p>
+        <ul>
+          <li><code>posStore</code> &amp; <code>velStore</code>: capacity <code>2048</code> (shared across player, enemies, projectiles, and gems)</li>
+          <li><code>hpStore</code> &amp; <code>enemyStore</code>: capacity <code>1024</code>, hard-capped by <code>MAX_ENEMIES = 720</code></li>
+          <li><code>projStore</code>: capacity <code>512</code>, hard-capped by <code>MAX_PROJECTILES = 320</code> (<code>PROJ_SPEED = 480.0</code>, <code>PROJ_TTL_FRAMES = 68</code>)</li>
+          <li><code>gemStore</code>: capacity <code>512</code>, hard-capped by <code>MAX_GEMS = 256</code> (starts with <code>sleeping: true</code> in <code>physics2d</code>)</li>
+          <li><code>particles</code> (<code>256</code>) &amp; <code>floats</code> (<code>64</code>): <code>@NoGC</code> fixed ring buffers mutated in place with zero steady-state heap allocations</li>
+        </ul>
+
+        <h2>3. Zero-Alloc 64&times;64 Spatial Grid (<code>src/core/spawn_ai.lin</code>)</h2>
+        <p>
+          At stress peak (<code>650</code> enemies and <code>283</code> projectiles), naive pairwise hit detection would evaluate <code>183,950</code> distance checks per tick. <code>RebuildEnemyGrid</code> eliminates both quadratic scans and per-frame heap allocations by packing enemy indices into three pre-allocated arrays: <code>cellHead[4096]</code> (one head index per <code>32&times;32</code> tile cell), <code>enemyNext[720]</code> (intrusive linked list), and <code>enemySlotEnt[720]</code>.
+        </p>
+        <div class="code-win">
+          <div class="code-head">
+            <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span>src/core/spawn_ai.lin &middot; Zero-Alloc Grid Clear &amp; 3x3 Lookup</span>
+            <button class="code-copy" type="button" data-copy-target="guideGrid">Copy</button>
+          </div>
+          <pre class="code-pre" id="guideGrid"><code>@NoGC
+pub fun RebuildEnemyGrid(var st: ^GameState) {
+  let nCells = MAP_TILES_W * MAP_TILES_H // 64 * 64 = 4096 cells
+  var head = st.cellHead
+  if head.Len() &gt;= nCells {
+    fixed (head) {
+      // Writing 0xFF bytes fills every I32 slot with -1 in one call
+      unsafe { mem.Set(head.AsPtr() as *U8, 0xFFu8, nCells * 4) }
+    }
+  }
+  // Insert each enemy into its tile cell linked list in O(E)
+  // UpdateProjectiles then inspects only the 3x3 cells around (pp.x / 32, pp.y / 32)
+}</code></pre>
+        </div>
+
+        <h2>4. Single-Target Dijkstra FlowField &amp; Weapon Progression</h2>
+        <p>
+          <code>BuildMapAndFlow</code> parses the embedded <code>64&times;64</code> Tiled JSON map (<code>assets/arena_64x64.json</code>, 17.9 KB), registers every solid wall tile as a static <code>physics2d</code> AABB body (IDs <code>&gt;= 1000000</code>), and pre-allocates a reusable <code>pathfinding.PathWorkspace</code>. During play, <code>MaybeRebuildFlow</code> recomputes the entire arena flow field only when the player crosses into a new tile or every <code>FLOW_REBUILD_INTERVAL = 15</code> frames (<code>477.8 us</code>, <code>0 B / 0 allocs</code>).
+        </p>
+        <ul>
+          <li><strong>Wave scaling:</strong> <code>wave = 1 + frameIndex / 150</code>. Normal mode targets <code>48 + wave * 32</code> enemies (every 24th spawn after frame 45 is an elite with <code>48 HP</code> and <code>8 XP</code>). Stress mode ramps cleanly to <code>650</code> enemies, <code>250+</code> projectiles, <code>180+</code> gems, and <code>120</code> particles.</li>
+          <li><strong>XP &amp; level-up loop:</strong> Gems within <code>PLAYER_PICKUP_RADIUS = 92.0</code> wake their <code>physics2d</code> body and accelerate inward using <code>anim.ApplyEasing(.QuadIn, t)</code>. Level-ups raise <code>playerXpNext = 20 + playerLevel * 12</code>, heal <code>+12 HP</code>, and trigger a procedural 3-note chord in <code>audio_synth.lin</code>.</li>
+        </ul>
+
+        <h2>5. Deterministic 600-Frame Headless &amp; WASM Verification</h2>
+        <p>
+          <code>HashState64</code> in <code>src/core/state.lin</code> quantizes floating-point positions and health values via <code>Quantize(v, 1024.0)</code> and <code>Quantize(v, 64.0)</code> before folding them into a 64-bit <code>FNV-1a</code> hash alongside <code>frameIndex</code>, <code>SplitMix64.state</code>, counts, and physics counters. Run the full verification matrix locally:
+        </p>
+        <div class="code-win">
+          <div class="code-head">
+            <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span>Terminal &middot; Full Native, Headless Golden &amp; WASM Parity Check</span>
+            <button class="code-copy" type="button" data-copy-target="guideCli">Copy</button>
+          </div>
+          <pre class="code-pre" id="guideCli"><code># 1. Pure-core formatting, warnings, tests &amp; race detector
+lin fetch .
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache --race -v .
+
+# 2. 600-frame LREP replay + 3 golden PNGs (frame_0000, frame_0300, frame_0599)
+lin run cmd/headless -- --verify-golden
+
+# 3. Compile wasm32-none &amp; prove bit-for-bit stateHash parity (0x99016a1ca8c4dc58)
+lin build src/client --target wasm32-none -o web/site/build/engine.wasm
+node tests/wasm_smoke.mjs
+
+# 4. Zero-SDL desktop shell verification via Window.OpenMock
+cd cmd/desktop &amp;&amp; lin fetch . &amp;&amp; lin check --deny-warnings . &amp;&amp; lin test --no-cache -v .</code></pre>
+        </div>
+
+        <div class="callout">
+          <strong>Compare ecosystems:</strong> See how this pure-Lin Sans-IO design trades off against GPU-first Rust and Go game frameworks in <a href="../../vs/vampire-survivors-clones-rust-go/" style="color:var(--brand);font-weight:700;">neon-survivor-2d vs Rust Bevy/Macroquad &amp; Go Ebitengine &rarr;</a>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="brand" href="../../">
+            <img class="brand-logo" src="../../assets/neon-survivor-2d.svg" width="26" height="26" alt="">
+            <span class="brand-word">neon-survivor-2d</span>
+            <span class="brand-ver">v0.1.0</span>
+          </a>
+          <p style="margin-top:10px;">Wave 3 standalone 2D neon survivor showcase for the Lin Programming Language.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="../../">English Home</a></li>
+            <li><a href="../../zh/">中文主页</a></li>
+            <li><a href="../../vs/vampire-survivors-clones-rust-go/">vs Rust Bevy &amp; Go Ebitengine</a></li>
+            <li><a href="../../llms.txt">llms.txt</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Lin Forest Ecosystem</h4>
+          <ul>
+            <li><a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">Grove &middot; Standard Extension Kit</a></li>
+            <li><a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor &middot; Full-Stack Web Framework</a></li>
+            <li><a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn &middot; Self-Healing Archiver</a></li>
+            <li><a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin &middot; Lin Compiler</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Repository</h4>
+          <ul>
+            <li><a href="https://github.com/lin-community/neon-survivor-2d" target="_blank" rel="noopener noreferrer">GitHub &middot; neon-survivor-2d</a></li>
+            <li><a href="https://linlang-dev.github.io/packages/" target="_blank" rel="noopener noreferrer">Lin Package Registry</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>Apache-2.0 License &middot; Standalone Showcase (Lin &gt;= 0.22.0)</span>
+        <span>lin-community/neon-survivor-2d v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../../index.js"></script>
+</body>
+</html>

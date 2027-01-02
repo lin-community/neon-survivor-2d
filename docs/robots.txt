@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://lin-community.github.io/neon-survivor-2d/sitemap.xml

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://lin-community.github.io/neon-survivor-2d/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://lin-community.github.io/neon-survivor-2d/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/neon-survivor-2d/zh/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/neon-survivor-2d/" />
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/neon-survivor-2d/zh/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://lin-community.github.io/neon-survivor-2d/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/neon-survivor-2d/zh/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/neon-survivor-2d/" />
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/neon-survivor-2d/vs/vampire-survivors-clones-rust-go/</loc>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/neon-survivor-2d/guides/fixed-timestep-ecs-2d/</loc>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/neon-survivor-2d/llms.txt</loc>
+  </url>
+</urlset>
